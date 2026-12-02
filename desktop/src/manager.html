@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>DriftNote</title>
+  <link rel="stylesheet" href="manager.css">
+</head>
+<body>
+  <section id="login" hidden>
+    <form id="loginForm">
+      <img src="../assets/icon.png" alt="" width="64" height="64">
+      <h1>DriftNote</h1>
+      <p class="muted">Sign in to see your notes.</p>
+      <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button type="submit" id="signInBtn" class="primary">Sign in</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="app" hidden>
+    <header>
+      <div class="row top">
+        <h1>DriftNote</h1>
+        <span id="conn" class="conn" role="img"></span>
+        <div class="spacer"></div>
+        <button id="newBtn" class="iconbtn" title="New note (Ctrl+N)" aria-label="New note">
+          <svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg>
+        </button>
+        <button id="accountBtn" class="iconbtn" title="Account" aria-label="Account" aria-expanded="false">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="7.5" r="3"/><path d="M4.5 16c1-2.8 3.2-4.2 5.5-4.2s4.5 1.4 5.5 4.2"/></svg>
+        </button>
+        <div id="accountMenu" class="dropdown" hidden>
+          <div id="who" class="muted small"></div>
+          <button id="signOutBtn">Sign out</button>
+        </div>
+      </div>
+      <div class="search">
+        <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5L16 16"/></svg>
+        <input id="search" type="search" dir="auto" placeholder="Search…" autocomplete="off">
+      </div>
+      <div class="tabs" role="tablist">
+        <button id="tabNotes" role="tab" aria-selected="true">Notes <span id="countNotes" class="count"></span></button>
+        <button id="tabTrash" role="tab" aria-selected="false">Trash <span id="countTrash" class="count"></span></button>
+      </div>
+    </header>
+    <ul id="list"></ul>
+    <div id="empty" class="empty" hidden></div>
+  </section>
+  <script src="richtext.js"></script>
+  <script src="manager.js"></script>
+</body>
+</html>

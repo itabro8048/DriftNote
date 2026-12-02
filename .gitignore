@@ -1,0 +1,12 @@
+node_modules/
+# copies of the root config.js, made by scripts/sync-config.mjs
+web/config.js
+desktop/src/config.js
+desktop/dist/
+supabase/.temp/
+supabase/.branches/
+.env
+.env.*
+*.log
+web/richtext.js
+desktop/src/richtext.js

@@ -1,0 +1,31 @@
+name: Back up notes
+
+# Weekly JSON export of every note (including the Trash), kept as a workflow artifact for 90 days.
+on:
+  schedule:
+    - cron: '41 3 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Export notes
+        run: |
+          file="driftnote-backup-$(date -u +%Y-%m-%d).json"
+          curl -sf -H "Authorization: Bearer $NOTES_API_KEY" \
+            "https://${{ vars.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/notes-api/notes?include_deleted=true&limit=5000" \
+            -o "$file"
+          count=$(jq '.count' "$file")
+          echo "Backed up $count notes to $file"
+          if [ "$count" -ge 5000 ]; then echo "::warning::5000 notes or more: raise the backup limit"; fi
+          echo "BACKUP_FILE=$file" >> "$GITHUB_ENV"
+        env:
+          NOTES_API_KEY: ${{ secrets.NOTES_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BACKUP_FILE }}
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 90

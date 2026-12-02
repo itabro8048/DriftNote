@@ -1,0 +1,23 @@
+name: Keep Supabase awake
+
+# Supabase pauses free projects after about 7 days without activity. A tiny daily read prevents that.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read one note
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $NOTES_API_KEY" \
+            "https://${{ vars.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/notes-api/notes?limit=1")
+          echo "HTTP $code"
+          test "$code" = "200"
+        env:
+          NOTES_API_KEY: ${{ secrets.NOTES_API_KEY }}

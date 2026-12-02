@@ -1,0 +1,17 @@
+{
+  "name": "driftnote",
+  "private": true,
+  "description": "DriftNote repo tools: Supabase CLI, config sync, icons, API tests, local web server.",
+  "type": "module",
+  "scripts": {
+    "sync-config": "node scripts/sync-config.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "vendor": "node scripts/vendor.mjs",
+    "test": "node --test supabase/functions/notes-api/handler.test.ts",
+    "web": "node scripts/sync-config.mjs && node scripts/serve-web.mjs",
+    "supabase": "supabase"
+  },
+  "devDependencies": {
+    "supabase": "3.5.0"
+  }
+}

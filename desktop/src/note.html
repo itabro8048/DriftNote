@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>DriftNote</title>
+  <link rel="stylesheet" href="note.css">
+</head>
+<body data-color="yellow">
+  <header id="bar">
+    <button id="new" class="hbtn" title="New note (Ctrl+N)" aria-label="New note">
+      <svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg>
+    </button>
+    <div class="drag"></div>
+    <button id="menuBtn" class="hbtn" title="Menu" aria-label="Menu" aria-expanded="false" aria-controls="menu">
+      <svg viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="15" cy="10" r="1.2"/></svg>
+    </button>
+    <button id="hide" class="hbtn" title="Close (the note is kept in Notes list)" aria-label="Close note">
+      <svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+    </button>
+  </header>
+
+  <div id="menu" class="popup" role="menu" hidden>
+    <div id="swatches" class="swatches" role="radiogroup" aria-label="Color">
+      <button data-color="yellow" title="Yellow"></button>
+      <button data-color="green" title="Green"></button>
+      <button data-color="pink" title="Pink"></button>
+      <button data-color="purple" title="Purple"></button>
+      <button data-color="blue" title="Blue"></button>
+      <button data-color="gray" title="Gray"></button>
+      <button data-color="charcoal" title="Charcoal"></button>
+    </div>
+    <button id="notesList" class="mitem" role="menuitem">
+      <svg viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h8"/></svg>
+      <span>Notes list</span>
+    </button>
+    <button id="del" class="mitem" role="menuitem">
+      <svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4.5h4V6M5.8 6l.7 9.5h7l.7-9.5M8.5 9v4M11.5 9v4"/></svg>
+      <span id="delLabel">Delete note</span>
+    </button>
+  </div>
+
+  <div id="banner" hidden>
+    <span>This note was changed somewhere else.</span>
+    <div>
+      <button id="loadRemote">Load new version</button>
+      <button id="keepMine">Keep mine</button>
+    </div>
+  </div>
+
+  <div id="titleSection">
+    <input id="title" dir="auto" placeholder="Title" maxlength="500" autocomplete="off" spellcheck="true">
+  </div>
+  <main id="scroll">
+    <div id="body" class="rt" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true"
+         aria-label="Note" data-placeholder="Take a note…"></div>
+  </main>
+  <div id="format" class="toolbar" role="toolbar" aria-label="Text tools"></div>
+
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="richtext.js"></script>
+  <script src="note.js"></script>
+</body>
+</html>

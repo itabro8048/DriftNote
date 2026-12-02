@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; manifest-src 'self'">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="DriftNote">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f3f3f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#202020" media="(prefers-color-scheme: dark)">
+  <title>DriftNote</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Login -->
+  <section id="login" class="screen" hidden>
+    <form id="loginForm">
+      <img src="icons/icon-192.png" alt="" width="72" height="72">
+      <h1>DriftNote</h1>
+      <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button id="signInBtn" class="primary" type="submit">Sign in</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Notes list -->
+  <section id="list" class="screen" hidden>
+    <header class="topbar">
+      <h1>DriftNote</h1>
+      <span id="offline" class="pill" hidden>Offline</span>
+      <div class="spacer"></div>
+      <button id="accountBtn" class="iconbtn" aria-label="Account">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.2-3.3 4-5 7-5s5.8 1.7 7 5"/></svg>
+      </button>
+    </header>
+    <div class="searchwrap">
+      <input id="search" type="search" dir="auto" placeholder="Search" autocomplete="off" enterkeyhint="search">
+    </div>
+    <main id="grid">
+      <h2 id="pinnedHead" class="section" hidden>Pinned</h2>
+      <div id="pinnedGrid" class="cards"></div>
+      <h2 id="othersHead" class="section" hidden>Notes</h2>
+      <div id="othersGrid" class="cards"></div>
+      <p id="empty" class="empty" hidden></p>
+    </main>
+    <button id="fab" class="fab" aria-label="New note">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </section>
+
+  <!-- Editor -->
+  <section id="editor" class="screen" hidden data-color="yellow">
+    <header class="topbar">
+      <button id="backBtn" class="textbtn">‹ Notes</button>
+      <div class="spacer"></div>
+      <button id="formatBtn" class="iconbtn" aria-label="Text tools" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M3 19L8 5.5 13 19M4.8 14.6h6.4M15.6 11.6c.5-1 1.5-1.5 2.6-1.5 1.6 0 2.6 1 2.6 2.5V19M20.8 15.3c-.8-.3-1.6-.4-2.5-.4-1.6 0-2.8.8-2.8 2.1 0 1.2 1 2 2.2 2 1.5 0 3.1-1 3.1-2.7"/></svg>
+      </button>
+      <button id="pinBtn" class="iconbtn" aria-label="Pin" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5zM12 14v6"/></svg>
+      </button>
+      <button id="deleteBtn" class="iconbtn" aria-label="Delete">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l.9 12.5h9.2L17.5 7"/></svg>
+      </button>
+    </header>
+    <div id="colors" class="colors" role="radiogroup" aria-label="Color">
+      <button data-color="yellow" aria-label="Yellow"></button>
+      <button data-color="green" aria-label="Green"></button>
+      <button data-color="pink" aria-label="Pink"></button>
+      <button data-color="purple" aria-label="Purple"></button>
+      <button data-color="blue" aria-label="Blue"></button>
+      <button data-color="gray" aria-label="Gray"></button>
+      <button data-color="charcoal" aria-label="Charcoal"></button>
+    </div>
+    <div id="format" class="toolbar" role="toolbar" aria-label="Text tools" hidden></div>
+    <div id="banner" class="banner" hidden>
+      <span>This note was changed somewhere else.</span>
+      <div>
+        <button id="loadRemote">Load new version</button>
+        <button id="keepMine" class="outline">Keep mine</button>
+      </div>
+    </div>
+    <div class="paper">
+      <input id="title" dir="auto" placeholder="Title" maxlength="500" autocomplete="off">
+      <div id="content" class="rt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note" data-placeholder="Note"></div>
+    </div>
+    <div id="saveStatus" class="savestatus" aria-live="polite"></div>
+  </section>
+
+  <div id="toast" class="toast" role="status" hidden>
+    <span id="toastText"></span>
+    <button id="toastAction" hidden></button>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="richtext.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

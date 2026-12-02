@@ -1,0 +1,6 @@
+# Minimal Supabase CLI config. The database schema lives in migrations/.
+project_id = "DriftNote"
+
+[functions.notes-api]
+# The API authenticates with its own key (NOTES_API_KEY), not a Supabase JWT.
+verify_jwt = false

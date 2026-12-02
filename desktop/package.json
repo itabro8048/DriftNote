@@ -1,0 +1,64 @@
+{
+  "name": "driftnote-desktop",
+  "productName": "DriftNote",
+  "version": "1.0.0",
+  "description": "DriftNote sticky notes for Windows",
+  "main": "src/main.js",
+  "author": "DriftNote",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "prestart": "node ../scripts/sync-config.mjs",
+    "start": "electron .",
+    "prebuild": "node ../scripts/sync-config.mjs",
+    "build": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.driftnote.desktop",
+    "productName": "DriftNote",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "shortcutName": "DriftNote",
+      "artifactName": "DriftNote-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "itabro8048",
+        "repo": "DriftNote",
+        "releaseType": "release"
+      }
+    ]
+  }
+}
