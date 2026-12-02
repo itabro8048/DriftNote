@@ -8,7 +8,7 @@
 #   1. GitHub secret SUPABASE_ACCESS_TOKEN  <- the token on the clipboard
 #   2. Supabase function secret OWNER_USER_ID
 #   3. Generates a new NOTES_API_KEY, stores it in Supabase and as a GitHub secret
-#   4. Leaves the NEW API KEY on the clipboard (paste it into your password manager right away)
+#   4. Saves the key and the AI addresses to Documents\DriftNote-connection.txt, and puts the MCP address on the clipboard
 param([switch]$RotateKeyOnly)
 
 $ErrorActionPreference = 'Stop'
@@ -51,12 +51,33 @@ try {
   $key | gh secret set NOTES_API_KEY --repo $repo | Out-Null
   Assert-Ok 'GitHub secret NOTES_API_KEY'
 
-  Set-Clipboard -Value $key
+  # Save everything the AI connections need in one file outside the repo, and put the ChatGPT address on the clipboard.
+  $base = "https://$projectRef.supabase.co/functions/v1/notes-api"
+  $mcpUrl = "$base/mcp/$key"
+  $file = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'DriftNote-connection.txt'
+  @"
+DriftNote AI connection details  (created $(Get-Date -Format 'yyyy-MM-dd HH:mm'))
+KEEP THIS PRIVATE: anyone with the key or the MCP address can read and change your notes.
+Best: copy these into your password manager, then delete this file.
+
+API key:
+$key
+
+MCP address (ChatGPT plugin "Server URL", Gemini custom app):
+$mcpUrl
+
+For Gemini CLI or anything that can send headers, use:
+  URL:    $base/mcp
+  Header: Authorization: Bearer $key
+"@ | Set-Content -Path $file -Encoding utf8
+  Write-Host "OK  Saved the connection details to $file" -ForegroundColor Green
+
+  Set-Clipboard -Value $mcpUrl
   Write-Host ''
-  Write-Host 'The new API key is on your clipboard (the access token was replaced).' -ForegroundColor Cyan
-  Write-Host 'Paste it into your password manager now, as "DriftNote API key".' -ForegroundColor Cyan
+  Write-Host 'The complete ChatGPT address (MCP URL with the key) is on your clipboard.' -ForegroundColor Cyan
+  Write-Host 'Paste it into ChatGPT as the plugin Server URL.' -ForegroundColor Cyan
 } finally {
   Pop-Location
-  Remove-Variable token, key, bytes -ErrorAction SilentlyContinue
+  Remove-Variable token, key, bytes, mcpUrl -ErrorAction SilentlyContinue
   Remove-Item Env:SUPABASE_ACCESS_TOKEN -ErrorAction SilentlyContinue
 }
