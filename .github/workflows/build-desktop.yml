@@ -34,15 +34,25 @@ jobs:
         shell: bash
         run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
 
+      # electron-builder only builds; the release is published with gh below. (Its own GitHub publisher
+      # created the release twice in parallel and lost the .exe and latest.yml.)
       - name: Build installer
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: npx electron-builder --win --publish never
 
-      - name: Build installer and publish GitHub Release
+      - name: Publish GitHub Release (installer + latest.yml for auto-update)
         if: startsWith(github.ref, 'refs/tags/v')
-        run: npx electron-builder --win --publish always
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          files=(dist/DriftNote-Setup-*.exe dist/DriftNote-Setup-*.exe.blockmap dist/latest.yml)
+          ls -l "${files[@]}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "DriftNote $GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release view "$GITHUB_REF_NAME" --json assets -q ".assets[].name"
 
       - uses: actions/upload-artifact@v7
         with:
