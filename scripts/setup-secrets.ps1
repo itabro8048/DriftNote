@@ -37,7 +37,7 @@ try {
     $token | gh secret set SUPABASE_ACCESS_TOKEN --repo $repo | Out-Null
     Assert-Ok 'GitHub secret SUPABASE_ACCESS_TOKEN'
 
-    npx --yes supabase secrets set --project-ref $projectRef "OWNER_USER_ID=$ownerUserId" *> $null
+    npx --yes supabase secrets set --remote=$projectRef --yes "OWNER_USER_ID=$ownerUserId" *> $null
     Assert-Ok 'Supabase function secret OWNER_USER_ID'
   }
 
@@ -45,7 +45,7 @@ try {
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $key = -join ($bytes | ForEach-Object { $_.ToString('x2') })
 
-  npx --yes supabase secrets set --project-ref $projectRef "NOTES_API_KEY=$key" *> $null
+  npx --yes supabase secrets set --remote=$projectRef --yes "NOTES_API_KEY=$key" *> $null
   Assert-Ok 'Supabase function secret NOTES_API_KEY'
 
   $key | gh secret set NOTES_API_KEY --repo $repo | Out-Null

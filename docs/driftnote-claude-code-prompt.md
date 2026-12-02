@@ -141,7 +141,7 @@ DriftNote/
 │   ├── deploy-web.yml        → GitHub Pages (Settings → Pages → Source: GitHub Actions)
 │   ├── build-desktop.yml     → windows-latest; upload the .exe as an artifact; on v* tags publish a GitHub Release
 │   │                           with the installer + latest.yml (needed by electron-updater), permissions: contents: write
-│   ├── deploy-supabase.yml   → supabase/setup-cli, `supabase functions deploy notes-api --project-ref … --no-verify-jwt`
+│   ├── deploy-supabase.yml   → supabase/setup-cli, `supabase functions deploy notes-api --remote=… --no-verify-jwt --yes`
 │   ├── keep-alive.yml        → daily cron: GET /notes?limit=1 with the API key (prevents the free project pausing)
 │   └── backup.yml            → weekly cron + manual run: GET /notes?include_deleted=true, save as a dated JSON
 │                               workflow artifact (90-day retention)

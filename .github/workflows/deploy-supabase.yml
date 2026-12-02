@@ -23,6 +23,6 @@ jobs:
         with:
           version: latest
       - name: Deploy notes-api
-        run: supabase functions deploy notes-api --project-ref "${{ vars.SUPABASE_PROJECT_REF }}" --no-verify-jwt --use-api
+        run: supabase functions deploy notes-api --remote="${{ vars.SUPABASE_PROJECT_REF }}" --no-verify-jwt --use-api --yes
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
