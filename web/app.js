@@ -3,9 +3,60 @@
   'use strict';
   const cfg = window.DRIFTNOTE_CONFIG;
   const R = window.DriftRich;
+  // Login storage that survives iOS closing the Home Screen app.
+  // iOS writes localStorage to disk lazily, so swiping the app away can lose the saved login.
+  // IndexedDB commits each write durably; localStorage is kept as a mirror and a fallback.
+  const authStorage = (() => {
+    let dbPromise = null;
+    function db() {
+      if (!dbPromise) {
+        dbPromise = new Promise((resolve, reject) => {
+          const req = indexedDB.open('driftnote', 1);
+          req.onupgradeneeded = () => req.result.createObjectStore('kv');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      return dbPromise;
+    }
+    function run(mode, op) {
+      return db().then((d) => new Promise((resolve, reject) => {
+        const tx = d.transaction('kv', mode);
+        const req = op(tx.objectStore('kv'));
+        tx.oncomplete = () => resolve(req.result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      }));
+    }
+    const ls = {
+      get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+      set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* full or blocked */ } },
+      del: (k) => { try { localStorage.removeItem(k); } catch { /* blocked */ } },
+    };
+    return {
+      async getItem(key) {
+        try {
+          const v = await run('readonly', (s) => s.get(key));
+          if (v != null) return v;
+        } catch { /* IndexedDB unavailable: fall back */ }
+        return ls.get(key);
+      },
+      async setItem(key, value) {
+        ls.set(key, value);
+        try { await run('readwrite', (s) => s.put(value, key)); } catch { /* localStorage copy remains */ }
+      },
+      async removeItem(key) {
+        ls.del(key);
+        try { await run('readwrite', (s) => s.delete(key)); } catch { /* ignore */ }
+      },
+    };
+  })();
+
   const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY, {
-    auth: { persistSession: true, autoRefreshToken: true, storageKey: 'driftnote-auth' },
+    auth: { persistSession: true, autoRefreshToken: true, storageKey: 'driftnote-auth', storage: authStorage },
   });
+  // Ask the browser not to evict this app's storage (granted automatically for Home Screen apps on iOS).
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const $ = (id) => document.getElementById(id);
 
   let user = null;
