@@ -26,3 +26,8 @@ jobs:
         run: supabase functions deploy notes-api --remote="${{ vars.SUPABASE_PROJECT_REF }}" --no-verify-jwt --use-api --yes
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      # push-send checks its own secret (x-cron-secret), so the gateway's JWT check is off.
+      - name: Deploy push-send
+        run: supabase functions deploy push-send --remote="${{ vars.SUPABASE_PROJECT_REF }}" --no-verify-jwt --use-api --yes
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}

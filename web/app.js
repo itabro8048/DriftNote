@@ -244,6 +244,7 @@
         if ($('editor').hidden) show('list');
         await subscribe();
         await reload();
+        push.refresh();
       }
     }, 0);
   });
@@ -261,8 +262,124 @@
     else $('password').value = '';
   });
 
-  $('accountBtn').addEventListener('click', async () => {
-    if (confirm(`Signed in as ${user && user.email}.\n\nSign out?`)) await sb.auth.signOut();
+  // ============================================================ notifications (Web Push)
+  const push = (() => {
+    const key = cfg.VAPID_PUBLIC_KEY || '';
+    const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    function keyBytes() {
+      const b = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(b, (c) => c.charCodeAt(0));
+    }
+    // A push address made with an older key (after a key change) no longer works: replace it.
+    function sameKey(sub) {
+      const k = sub.options && sub.options.applicationServerKey;
+      if (!k) return true;
+      const a = new Uint8Array(k);
+      const b = keyBytes();
+      return a.length === b.length && a.every((x, i) => x === b[i]);
+    }
+    async function subscription(create) {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && !sameKey(sub)) { await sub.unsubscribe(); sub = null; }
+      if (!sub && create) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes() });
+      return sub;
+    }
+    async function save(sub) {
+      const j = sub.toJSON();
+      check(await sb.from('push_subscriptions').upsert(
+        { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device: navigator.userAgent.slice(0, 300) },
+        { onConflict: 'endpoint' },
+      ));
+    }
+    return {
+      /** Must be called straight from a tap (iPhone only asks for permission then). */
+      async enable() {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') return perm;
+        await save(await subscription(true));
+        return 'granted';
+      },
+      /** On start: keep this device's push address up to date (it can change). */
+      async refresh() {
+        if (!user || !key || !supported() || Notification.permission !== 'granted') return;
+        try { await save(await subscription(true)); } catch (e) { console.warn('push refresh failed', e.message); }
+      },
+      /** On sign out: this device stops getting notifications. */
+      async forget() {
+        try {
+          const sub = key && supported() && await subscription(false);
+          if (sub) {
+            await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+            await sub.unsubscribe();
+          }
+        } catch { /* signing out anyway */ }
+      },
+      async status() {
+        if (!key) return { text: "Notifications aren't set up yet." };
+        if (!supported()) {
+          if (isIOS && !standalone()) {
+            return { text: 'To get notifications, add DriftNote to your Home Screen (Share → Add to Home Screen) and open it from there.' };
+          }
+          return { text: "This browser can't show notifications." };
+        }
+        if (Notification.permission === 'denied') {
+          return { text: 'Notifications are blocked. Turn them on in Settings → Notifications → DriftNote.' };
+        }
+        const sub = Notification.permission === 'granted' && await subscription(false).catch(() => null);
+        if (sub) return { text: 'Notifications are on for this device.', canTest: true };
+        return { text: 'Notifications are off for this device.', canAllow: true };
+      },
+    };
+  })();
+
+  async function renderAccount() {
+    $('accountEmail').textContent = user ? `Signed in as ${user.email}` : '';
+    const st = await push.status();
+    $('pushStatus').textContent = st.text;
+    $('pushAllow').hidden = !st.canAllow;
+    $('pushTest').hidden = !st.canTest;
+  }
+  function closeAccount() { $('account').hidden = true; }
+
+  $('accountBtn').addEventListener('click', () => { $('account').hidden = false; renderAccount(); });
+  $('accountClose').addEventListener('click', closeAccount);
+  $('account').addEventListener('click', (e) => { if (e.target === $('account')) closeAccount(); });
+
+  $('pushAllow').addEventListener('click', async () => {
+    $('pushAllow').disabled = true;
+    try {
+      const result = await push.enable();
+      if (result === 'denied') toast('Notifications are blocked. You can turn them on in Settings → Notifications → DriftNote.');
+      else if (result !== 'granted') toast('Notifications were not allowed.');
+    } catch (e) {
+      toast("Couldn't turn on notifications.");
+      console.warn('push enable failed', e.message);
+    }
+    $('pushAllow').disabled = false;
+    renderAccount();
+  });
+
+  $('pushTest').addEventListener('click', async () => {
+    const btn = $('pushTest');
+    btn.disabled = true;
+    try {
+      check(await sb.from('push_tests').insert({}));
+      toast('Test sent. It arrives in 1–2 minutes: you can close the app and lock the phone.', null, null, 8000);
+      setTimeout(() => { btn.disabled = false; }, 60000);
+    } catch {
+      toast("Couldn't send the test.");
+      btn.disabled = false;
+    }
+  });
+
+  $('signOutBtn').addEventListener('click', async () => {
+    if (!confirm(`Signed in as ${user && user.email}.\n\nSign out?`)) return;
+    closeAccount();
+    await push.forget();
+    await sb.auth.signOut();
   });
 
   // ============================================================ editor

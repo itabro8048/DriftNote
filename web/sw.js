@@ -1,6 +1,6 @@
 // DriftNote service worker: network-first for the app's own files, with a cache fallback so it starts offline.
 // Never caches Supabase (API, auth, realtime): only same-origin GET requests are handled.
-const CACHE = 'driftnote-shell-v5';
+const CACHE = 'driftnote-shell-v6';
 const SHELL = [
   './',
   'index.html',
@@ -26,6 +26,31 @@ self.addEventListener('activate', (event) => {
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
+});
+
+// ---------- notifications (Web Push) ----------
+// The push-send Edge Function sends JSON: { title, body, url, tag }.
+self.addEventListener('push', (event) => {
+  let msg = {};
+  try { msg = event.data ? event.data.json() : {}; } catch { msg = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(msg.title || 'DriftNote', {
+    body: msg.body || '',
+    icon: 'icons/icon-192.png',
+    tag: msg.tag || undefined,
+    data: { url: msg.url || './' },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (w.url.startsWith(self.registration.scope)) { await w.focus(); return; }
+    }
+    await self.clients.openWindow(url);
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
