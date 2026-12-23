@@ -33,26 +33,50 @@
   <!-- Notes list -->
   <section id="list" class="screen" hidden>
     <header class="topbar">
-      <h1>DriftNote</h1>
+      <h1 id="listTitle">Reminders</h1>
       <span id="offline" class="pill" hidden>Offline</span>
       <div class="spacer"></div>
       <button id="accountBtn" class="iconbtn" aria-label="Account">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.2-3.3 4-5 7-5s5.8 1.7 7 5"/></svg>
       </button>
     </header>
-    <div class="searchwrap">
-      <input id="search" type="search" dir="auto" placeholder="Search" autocomplete="off" enterkeyhint="search">
-    </div>
-    <main id="grid">
-      <h2 id="pinnedHead" class="section" hidden>Pinned</h2>
-      <div id="pinnedGrid" class="cards"></div>
-      <h2 id="othersHead" class="section" hidden>Notes</h2>
-      <div id="othersGrid" class="cards"></div>
-      <p id="empty" class="empty" hidden></p>
+    <div id="projectBar" class="chips" role="toolbar" aria-label="Project filter"></div>
+
+    <!-- Reminders tab (tasks) -->
+    <main id="remindersPane" class="pane">
+      <p id="todayLine" class="todayline"></p>
+      <div id="taskGroups"></div>
+      <p id="tasksEmpty" class="empty" hidden></p>
     </main>
-    <button id="fab" class="fab" aria-label="New note">
+
+    <!-- Notes tab -->
+    <div id="notesPane" class="pane" hidden>
+      <div class="searchwrap">
+        <input id="search" type="search" dir="auto" placeholder="Search" autocomplete="off" enterkeyhint="search">
+      </div>
+      <main id="grid">
+        <h2 id="pinnedHead" class="section" hidden>Pinned</h2>
+        <div id="pinnedGrid" class="cards"></div>
+        <h2 id="othersHead" class="section" hidden>Notes</h2>
+        <div id="othersGrid" class="cards"></div>
+        <p id="empty" class="empty" hidden></p>
+      </main>
+    </div>
+
+    <button id="fab" class="fab" aria-label="New task">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
+
+    <nav class="tabbar" aria-label="Tabs">
+      <button class="tab" data-tab="reminders" aria-label="Reminders">
+        <span class="tabicon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.4"/></svg><span id="tabBadge" class="badge" hidden></span></span>
+        <span>Reminders</span>
+      </button>
+      <button class="tab" data-tab="notes" aria-label="Notes">
+        <span class="tabicon"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span>
+        <span>Notes</span>
+      </button>
+    </nav>
   </section>
 
   <!-- Editor -->
@@ -78,6 +102,10 @@
       <button data-color="blue" aria-label="Blue"></button>
       <button data-color="gray" aria-label="Gray"></button>
       <button data-color="charcoal" aria-label="Charcoal"></button>
+    </div>
+    <div class="projrow">
+      <label for="noteProject">Project</label>
+      <select id="noteProject"></select>
     </div>
     <div id="format" class="toolbar" role="toolbar" aria-label="Text tools" hidden></div>
     <div id="banner" class="banner" hidden>
@@ -110,6 +138,65 @@
     </div>
   </div>
 
+  <!-- Task (new or edit) -->
+  <div id="taskSheet" class="sheet" hidden>
+    <form id="taskForm" class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="taskSheetTitle" autocomplete="off">
+      <div class="sheet-head">
+        <button type="button" id="taskCancel" class="textbtn">Cancel</button>
+        <h2 id="taskSheetTitle">New task</h2>
+        <button type="submit" id="taskSave" class="textbtn">Save</button>
+      </div>
+      <input id="taskTitle" class="field" placeholder="What to do?" maxlength="500" enterkeyhint="done">
+      <textarea id="taskDetails" class="field" dir="auto" placeholder="Details (optional)" rows="2" maxlength="5000"></textarea>
+      <h3>Due</h3>
+      <div id="dueChoices" class="choices">
+        <button type="button" data-due="today">Today</button>
+        <button type="button" data-due="tomorrow">Tomorrow</button>
+        <button type="button" data-due="week">Next week</button>
+        <button type="button" data-due="none">No date</button>
+      </div>
+      <input id="taskDate" class="field" type="date" aria-label="Due date">
+      <h3>Project</h3>
+      <select id="taskProject" class="field"></select>
+      <button type="button" id="taskDelete" class="secondary danger" hidden>Delete task</button>
+    </form>
+  </div>
+
+  <!-- Projects -->
+  <div id="projectsSheet" class="sheet" hidden>
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="projectsTitle">
+      <div class="sheet-head">
+        <h2 id="projectsTitle">Projects</h2>
+        <button id="projectsClose" class="textbtn">Done</button>
+      </div>
+      <div id="projectList" class="plist"></div>
+      <form id="projectForm" class="pform" autocomplete="off">
+        <h3 id="projectFormTitle">New project</h3>
+        <input id="projectName" class="field" placeholder="Project name" maxlength="100" enterkeyhint="done">
+        <div id="projectColors" class="swatches" role="radiogroup" aria-label="Color">
+        <button type="button" data-color="yellow" role="radio" aria-label="Yellow"></button>
+        <button type="button" data-color="green" role="radio" aria-label="Green"></button>
+        <button type="button" data-color="pink" role="radio" aria-label="Pink"></button>
+        <button type="button" data-color="purple" role="radio" aria-label="Purple"></button>
+        <button type="button" data-color="blue" role="radio" aria-label="Blue"></button>
+        <button type="button" data-color="gray" role="radio" aria-label="Gray"></button>
+        <button type="button" data-color="charcoal" role="radio" aria-label="Charcoal"></button>
+        </div>
+        <div class="row">
+          <button type="submit" id="projectSave" class="primary">Add project</button>
+          <button type="button" id="projectEditCancel" class="secondary" hidden>Cancel</button>
+        </div>
+        <button type="button" id="projectArchive" class="secondary" hidden>Archive project</button>
+        <button type="button" id="projectTrash" class="secondary danger" hidden>Move to Trash</button>
+        <p id="projectArchiveHint" class="muted" hidden>Archive hides the project from the filter; bring it back any time. Trash removes it; restore it, or delete it forever from the Trash. Its notes and tasks always stay.</p>
+      </form>
+      <h3 id="archivedHead" hidden>Archived</h3>
+      <div id="archivedList" class="plist"></div>
+      <h3 id="trashHead" hidden>Trash</h3>
+      <div id="trashList" class="plist"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" hidden>
     <span id="toastText"></span>
     <button id="toastAction" hidden></button>
@@ -119,6 +206,7 @@
   <script src="vendor/supabase.js"></script>
   <script src="richtext.js"></script>
   <script src="colors.js"></script>
+  <script src="tasks.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

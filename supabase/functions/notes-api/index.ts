@@ -5,7 +5,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2.120.0';
 import { createHandler } from './handler.ts';
-import { createSupabaseStore } from './store.ts';
+import { createProjectsStore, createSupabaseStore, createTasksStore } from './store.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -22,6 +22,8 @@ const client = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
 
 const handler = createHandler({
   store: createSupabaseStore(client, OWNER_USER_ID),
+  tasks: createTasksStore(client, OWNER_USER_ID),
+  projects: createProjectsStore(client, OWNER_USER_ID),
   apiKey: API_KEY,
   publicBaseUrl: `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/notes-api`,
 });

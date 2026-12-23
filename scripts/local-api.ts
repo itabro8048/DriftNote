@@ -3,12 +3,12 @@
 // The key is a throwaway test value, not your real NOTES_API_KEY.
 import { createServer } from 'node:http';
 import { createHandler } from '../supabase/functions/notes-api/handler.ts';
-import { memoryStore } from '../supabase/functions/notes-api/memory-store.ts';
+import { memoryProjectsStore, memoryStore, memoryTasksStore } from '../supabase/functions/notes-api/memory-store.ts';
 
 const port = Number(process.env.PORT) || 8787;
 const apiKey = process.env.LOCAL_API_KEY || 'local-test-key';
 const base = `http://localhost:${port}/functions/v1/notes-api`;
-const handle = createHandler({ store: memoryStore(), apiKey, publicBaseUrl: base });
+const handle = createHandler({ store: memoryStore(), tasks: memoryTasksStore(), projects: memoryProjectsStore(), apiKey, publicBaseUrl: base });
 
 createServer(async (req, res) => {
   const chunks: Buffer[] = [];

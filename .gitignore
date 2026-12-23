@@ -12,3 +12,5 @@ web/richtext.js
 desktop/src/richtext.js
 web/colors.js
 desktop/src/colors.js
+web/tasks.js
+desktop/src/tasks.js

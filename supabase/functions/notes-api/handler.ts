@@ -1,4 +1,5 @@
-// DriftNote notes API: REST (ChatGPT Custom GPT Actions) + MCP (Gemini) over one handler.
+// DriftNote API: REST (ChatGPT Custom GPT Actions) + MCP (Gemini, Claude) over one handler.
+// Notes, tasks (the "Reminders" tab) and projects.
 // Pure logic with an injected store, so it runs in Deno (Supabase Edge) and in Node tests.
 
 import { buildOpenApi } from './openapi.ts';
@@ -6,6 +7,8 @@ import { buildOpenApi } from './openapi.ts';
 export const COLORS = ['yellow', 'green', 'pink', 'purple', 'blue', 'gray', 'charcoal'] as const;
 export const TITLE_MAX = 500;
 export const CONTENT_MAX = 50000;
+export const TASK_DETAILS_MAX = 5000;
+export const PROJECT_NAME_MAX = 100;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 5000;
 const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -35,18 +38,67 @@ export interface NotePatch {
   pinned?: boolean;
   on_desktop?: boolean;
   deleted_at?: string | null;
+  project_id?: string | null;
 }
 
-/** Storage used by the handler. Every method is scoped to the owner by the implementation. */
-export interface NotesStore {
-  listAll(): Promise<NoteRow[]>;
-  get(id: string): Promise<NoteRow | null>;
-  insert(fields: NotePatch): Promise<NoteRow>;
-  update(id: string, patch: NotePatch): Promise<NoteRow | null>;
+export interface TaskRow {
+  id: string;
+  user_id?: string;
+  title: string;
+  details: string;
+  project_id: string | null;
+  /** A plain date, YYYY-MM-DD (no time, no time zone). */
+  due_date: string | null;
+  done_at: string | null;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+  [key: string]: unknown;
 }
+
+export interface TaskPatch {
+  title?: string;
+  details?: string;
+  project_id?: string | null;
+  due_date?: string | null;
+  done_at?: string | null;
+  deleted_at?: string | null;
+}
+
+export interface ProjectRow {
+  id: string;
+  user_id?: string;
+  name: string;
+  color: string;
+  archived_at: string | null;
+  deleted_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+export interface ProjectPatch {
+  name?: string;
+  color?: string;
+  archived_at?: string | null;
+  deleted_at?: string | null;
+}
+
+/** Storage for one table. Every method is scoped to the owner by the implementation. */
+export interface RowStore<Row, Patch> {
+  listAll(): Promise<Row[]>;
+  get(id: string): Promise<Row | null>;
+  insert(fields: Patch): Promise<Row>;
+  update(id: string, patch: Patch): Promise<Row | null>;
+}
+export type NotesStore = RowStore<NoteRow, NotePatch>;
+export type TasksStore = RowStore<TaskRow, TaskPatch>;
+export type ProjectsStore = RowStore<ProjectRow, ProjectPatch>;
 
 export interface HandlerOptions {
   store: NotesStore;
+  tasks: TasksStore;
+  projects: ProjectsStore;
   apiKey: string;
   /** Public base URL of the function, e.g. https://<ref>.supabase.co/functions/v1/notes-api */
   publicBaseUrl: string;
@@ -109,9 +161,77 @@ function bearerToken(req: Request): string | null {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function requireUuid(id: unknown): string {
-  if (typeof id !== 'string' || !UUID_RE.test(id)) throw new ApiError(400, 'id must be a note UUID');
+function requireUuid(id: unknown, what = 'note'): string {
+  if (typeof id !== 'string' || !UUID_RE.test(id)) throw new ApiError(400, `id must be a ${what} UUID`);
   return id.toLowerCase();
+}
+
+/** project_id in a body: a project UUID, or null for "no project". */
+function parseProjectId(value: unknown): string | null {
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || !UUID_RE.test(value)) {
+    throw new ApiError(400, 'project_id must be a project UUID or null');
+  }
+  return value.toLowerCase();
+}
+
+/** project_id as a list filter: a project UUID, or "none" for items without a project. */
+function parseProjectFilter(value: unknown): string {
+  if (value === 'none') return 'none';
+  if (typeof value !== 'string' || !UUID_RE.test(value)) {
+    throw new ApiError(400, 'project_id must be a project UUID or "none"');
+  }
+  return value.toLowerCase();
+}
+
+function parseText(value: unknown, name: string, max: number): string {
+  if (typeof value !== 'string') throw new ApiError(400, `${name} must be a string`);
+  if ([...value].length > max) throw new ApiError(400, `${name} is longer than ${max} characters`);
+  return value;
+}
+
+function parseColor(value: unknown): string {
+  if (typeof value !== 'string' || !(COLORS as readonly string[]).includes(value)) {
+    throw new ApiError(400, `color must be one of: ${COLORS.join(', ')}`);
+  }
+  return value;
+}
+
+/** A plain calendar date, YYYY-MM-DD. */
+export function isPlainDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
+function parseDate(value: unknown, name: string): string {
+  if (!isPlainDate(value)) throw new ApiError(400, `${name} must be a date like 2026-12-31`);
+  return value;
+}
+
+function parseLimit(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_LIMIT) {
+    throw new ApiError(400, `limit must be a whole number from 1 to ${MAX_LIMIT}`);
+  }
+  return n;
+}
+
+function given(src: Record<string, unknown>, key: string): boolean {
+  return src[key] !== undefined && src[key] !== '';
+}
+
+function objectBody(input: unknown): Record<string, unknown> {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiError(400, 'Body must be a JSON object');
+  }
+  return input as Record<string, unknown>;
+}
+
+function rejectUnknown(src: Record<string, unknown>, allowed: string[]) {
+  const unknownKeys = Object.keys(src).filter((k) => !allowed.includes(k) && k !== 'id');
+  if (unknownKeys.length) throw new ApiError(400, `Unknown field(s): ${unknownKeys.join(', ')}`);
 }
 
 function parseBool(value: unknown, name: string): boolean {
@@ -127,7 +247,7 @@ export function validateFields(input: unknown, mode: 'create' | 'update'): NoteP
     throw new ApiError(400, 'Body must be a JSON object');
   }
   const src = input as Record<string, unknown>;
-  const allowed = ['title', 'content', 'color', 'pinned', 'on_desktop'];
+  const allowed = ['title', 'content', 'color', 'pinned', 'on_desktop', 'project_id'];
   const unknownKeys = Object.keys(src).filter((k) => !allowed.includes(k) && k !== 'id');
   if (unknownKeys.length) throw new ApiError(400, `Unknown field(s): ${unknownKeys.join(', ')}`);
 
@@ -152,13 +272,14 @@ export function validateFields(input: unknown, mode: 'create' | 'update'): NoteP
   }
   if (src.pinned !== undefined) out.pinned = parseBool(src.pinned, 'pinned');
   if (src.on_desktop !== undefined) out.on_desktop = parseBool(src.on_desktop, 'on_desktop');
+  if (src.project_id !== undefined) out.project_id = parseProjectId(src.project_id);
 
   if (mode === 'create') {
     if (!(out.title || '').trim() && !(out.content || '').trim()) {
       throw new ApiError(400, 'A new note needs a title or content');
     }
   } else if (Object.keys(out).length === 0) {
-    throw new ApiError(400, 'Nothing to update: send title, content, color, pinned or on_desktop');
+    throw new ApiError(400, 'Nothing to update: send title, content, color, pinned, on_desktop or project_id');
   }
   return out;
 }
@@ -195,6 +316,8 @@ export interface ListFilters {
   trash?: boolean;
   include_deleted?: boolean;
   limit?: number;
+  /** A project UUID, or "none". */
+  project_id?: string;
 }
 
 export function filterAndSort(rows: NoteRow[], f: ListFilters): NoteRow[] {
@@ -210,6 +333,7 @@ export function filterAndSort(rows: NoteRow[], f: ListFilters): NoteRow[] {
     if (f.color && n.color !== f.color) return false;
     if (f.pinned !== undefined && n.pinned !== f.pinned) return false;
     if (f.on_desktop !== undefined && n.on_desktop !== f.on_desktop) return false;
+    if (f.project_id && (n.project_id ?? 'none') !== f.project_id) return false;
     if (words.length) {
       const hay = normalizeText(`${n.title}\n${n.content}`);
       if (!words.every((w) => hay.includes(w))) return false;
@@ -241,13 +365,8 @@ function parseFilters(src: Record<string, unknown>): ListFilters {
   if (src.include_deleted !== undefined && src.include_deleted !== '') {
     f.include_deleted = parseBool(src.include_deleted, 'include_deleted');
   }
-  if (src.limit !== undefined && src.limit !== '') {
-    const n = Number(src.limit);
-    if (!Number.isInteger(n) || n < 1 || n > MAX_LIMIT) {
-      throw new ApiError(400, `limit must be a whole number from 1 to ${MAX_LIMIT}`);
-    }
-    f.limit = n;
-  }
+  if (given(src, 'limit')) f.limit = parseLimit(src.limit);
+  if (given(src, 'project_id')) f.project_id = parseProjectFilter(src.project_id);
   return f;
 }
 
@@ -261,6 +380,7 @@ export function publicNote(n: NoteRow) {
     color: n.color,
     pinned: n.pinned,
     on_desktop: n.on_desktop,
+    project_id: (n.project_id as string | null | undefined) ?? null,
     in_trash: !!n.deleted_at,
     deleted_at: n.deleted_at,
     created_at: n.created_at,
@@ -268,15 +388,270 @@ export function publicNote(n: NoteRow) {
   };
 }
 
+// ---------- tasks ----------
+
+/** Validates task fields. `done` becomes done_at (now, or null). */
+export function validateTask(input: unknown, mode: 'create' | 'update', now: Date): TaskPatch {
+  const src = objectBody(input);
+  rejectUnknown(src, ['title', 'details', 'project_id', 'due_date', 'done']);
+  const out: TaskPatch = {};
+  if (src.title !== undefined) {
+    out.title = parseText(src.title, 'title', TITLE_MAX);
+    if (!out.title.trim()) throw new ApiError(400, 'title must not be empty');
+  }
+  if (src.details !== undefined) out.details = parseText(src.details, 'details', TASK_DETAILS_MAX);
+  if (src.project_id !== undefined) out.project_id = parseProjectId(src.project_id);
+  if (src.due_date !== undefined) out.due_date = src.due_date === null || src.due_date === '' ? null : parseDate(src.due_date, 'due_date');
+  if (src.done !== undefined) out.done_at = parseBool(src.done, 'done') ? now.toISOString() : null;
+  if (mode === 'create') {
+    if (out.title === undefined) throw new ApiError(400, 'A new task needs a title');
+  } else if (Object.keys(out).length === 0) {
+    throw new ApiError(400, 'Nothing to update: send title, details, project_id, due_date or done');
+  }
+  return out;
+}
+
+export interface TaskFilters {
+  q?: string;
+  project_id?: string;
+  status?: 'open' | 'done' | 'all';
+  due_from?: string;
+  due_to?: string;
+  trash?: boolean;
+  include_deleted?: boolean;
+  limit?: number;
+}
+
+function parseTaskFilters(src: Record<string, unknown>): TaskFilters {
+  const f: TaskFilters = {};
+  if (given(src, 'q')) f.q = parseText(src.q, 'q', 1000);
+  if (given(src, 'project_id')) f.project_id = parseProjectFilter(src.project_id);
+  if (given(src, 'status')) {
+    if (!['open', 'done', 'all'].includes(src.status as string)) throw new ApiError(400, 'status must be open, done or all');
+    f.status = src.status as TaskFilters['status'];
+  }
+  if (given(src, 'due_from')) f.due_from = parseDate(src.due_from, 'due_from');
+  if (given(src, 'due_to')) f.due_to = parseDate(src.due_to, 'due_to');
+  if (given(src, 'trash')) f.trash = parseBool(src.trash, 'trash');
+  if (given(src, 'include_deleted')) f.include_deleted = parseBool(src.include_deleted, 'include_deleted');
+  if (given(src, 'limit')) f.limit = parseLimit(src.limit);
+  return f;
+}
+
+/** Open tasks first (by due date, no date last, then oldest first), then done tasks (latest first). */
+export function filterAndSortTasks(rows: TaskRow[], f: TaskFilters): TaskRow[] {
+  const words = f.q ? normalizeText(f.q).split(/\s+/).filter(Boolean) : [];
+  const status = f.include_deleted ? 'all' : (f.status ?? 'open');
+  const result = rows.filter((t) => {
+    if (f.include_deleted) {
+      // everything
+    } else if (f.trash) {
+      if (!t.deleted_at) return false;
+    } else if (t.deleted_at) {
+      return false;
+    }
+    if (status === 'open' && t.done_at) return false;
+    if (status === 'done' && !t.done_at) return false;
+    if (f.project_id && (t.project_id ?? 'none') !== f.project_id) return false;
+    if ((f.due_from || f.due_to) && !t.due_date) return false;
+    if (f.due_from && t.due_date! < f.due_from) return false;
+    if (f.due_to && t.due_date! > f.due_to) return false;
+    if (words.length) {
+      const hay = normalizeText(`${t.title}\n${t.details}`);
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    return true;
+  });
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  result.sort((a, b) => {
+    if (!!a.done_at !== !!b.done_at) return a.done_at ? 1 : -1;
+    if (a.done_at && b.done_at) return cmp(b.done_at, a.done_at);
+    if (a.due_date !== b.due_date) {
+      if (!a.due_date) return 1;
+      if (!b.due_date) return -1;
+      return cmp(a.due_date, b.due_date);
+    }
+    return cmp(a.created_at, b.created_at);
+  });
+  return result.slice(0, f.limit ?? DEFAULT_LIMIT);
+}
+
+export function publicTask(t: TaskRow) {
+  return {
+    id: t.id,
+    title: t.title,
+    details: t.details,
+    project_id: t.project_id ?? null,
+    due_date: t.due_date ?? null,
+    done: !!t.done_at,
+    done_at: t.done_at ?? null,
+    in_trash: !!t.deleted_at,
+    deleted_at: t.deleted_at,
+    created_at: t.created_at,
+    updated_at: t.updated_at,
+  };
+}
+
+// ---------- projects ----------
+
+export function validateProject(input: unknown, mode: 'create' | 'update', now: Date): ProjectPatch {
+  const src = objectBody(input);
+  rejectUnknown(src, ['name', 'color', 'archived']);
+  const out: ProjectPatch = {};
+  if (src.name !== undefined) {
+    out.name = parseText(src.name, 'name', PROJECT_NAME_MAX).trim();
+    if (!out.name) throw new ApiError(400, 'name must not be empty');
+  }
+  if (src.color !== undefined) out.color = parseColor(src.color);
+  if (src.archived !== undefined) out.archived_at = parseBool(src.archived, 'archived') ? now.toISOString() : null;
+  if (mode === 'create') {
+    if (out.name === undefined) throw new ApiError(400, 'A new project needs a name');
+  } else if (Object.keys(out).length === 0) {
+    throw new ApiError(400, 'Nothing to update: send name, color or archived');
+  }
+  return out;
+}
+
+/** Active projects first, then by name. Archived and Trash ones only when asked for. */
+export function sortProjects(rows: ProjectRow[], includeArchived: boolean, limit = DEFAULT_LIMIT, includeDeleted = false): ProjectRow[] {
+  return rows
+    .filter((p) => (includeArchived || !p.archived_at) && (includeDeleted || !p.deleted_at))
+    .sort((a, b) => (!!a.archived_at !== !!b.archived_at ? (a.archived_at ? 1 : -1) : a.name.localeCompare(b.name)))
+    .slice(0, limit);
+}
+
+export function publicProject(p: ProjectRow) {
+  return {
+    id: p.id,
+    name: p.name,
+    color: p.color,
+    archived: !!p.archived_at,
+    archived_at: p.archived_at,
+    in_trash: !!p.deleted_at,
+    deleted_at: p.deleted_at ?? null,
+    created_at: p.created_at,
+    updated_at: p.updated_at,
+  };
+}
+
+/** The same rule as pickColor, for projects (archived and Trash ones don't count). */
+function pickProjectColor(rows: ProjectRow[]): string {
+  const count = (c: string) => rows.filter((p) => !p.archived_at && !p.deleted_at && p.color === c).length;
+  return COLORS.reduce<string>((best, c) => (count(c) < count(best) ? c : best), COLORS[0]);
+}
+
 // ---------- operations shared by REST and MCP ----------
 
-function makeOps(store: NotesStore, now: () => Date) {
+function makeOps(store: NotesStore, tasks: TasksStore, projects: ProjectsStore, now: () => Date) {
   async function mustGet(id: string): Promise<NoteRow> {
     const note = await store.get(requireUuid(id));
     if (!note) throw new ApiError(404, 'Note not found');
     return note;
   }
+  async function mustGetTask(id: string): Promise<TaskRow> {
+    const task = await tasks.get(requireUuid(id, 'task'));
+    if (!task) throw new ApiError(404, 'Task not found');
+    return task;
+  }
+  async function mustGetProject(id: string): Promise<ProjectRow> {
+    const project = await projects.get(requireUuid(id, 'project'));
+    if (!project) throw new ApiError(404, 'Project not found');
+    return project;
+  }
+  /** A project_id being saved must be one of the user's projects (archived ones are fine, Trash ones are not). */
+  async function checkProject(patch: { project_id?: string | null }) {
+    if (!patch.project_id) return;
+    const project = await projects.get(patch.project_id);
+    if (!project) throw new ApiError(400, 'Unknown project_id: list_projects shows the projects');
+    if (project.deleted_at) throw new ApiError(400, 'That project is in the Trash: restore_project brings it back');
+  }
+  async function checkNameFree(name: string, exceptId?: string) {
+    const key = normalizeText(name.trim());
+    const clash = (await projects.listAll()).find((p) => p.id !== exceptId && !p.archived_at && !p.deleted_at && normalizeText(p.name.trim()) === key);
+    if (clash) throw new ApiError(400, `A project named "${clash.name}" already exists (id ${clash.id})`);
+  }
   return {
+    // ---- tasks
+    async listTasks(filters: TaskFilters) {
+      const rows = filterAndSortTasks(await tasks.listAll(), filters);
+      return { count: rows.length, tasks: rows.map(publicTask) };
+    },
+    async getTask(id: string) {
+      return publicTask(await mustGetTask(id));
+    },
+    async createTask(body: unknown) {
+      const fields = validateTask(body, 'create', now());
+      await checkProject(fields);
+      return publicTask(await tasks.insert(fields));
+    },
+    async updateTask(id: string, body: unknown) {
+      const patch = validateTask(body, 'update', now());
+      const task = await mustGetTask(id);
+      await checkProject(patch);
+      if (patch.done_at !== undefined && !!patch.done_at === !!task.done_at) delete patch.done_at; // keep the first done time
+      const row = Object.keys(patch).length ? await tasks.update(task.id, patch) : task;
+      if (!row) throw new ApiError(404, 'Task not found');
+      return publicTask(row);
+    },
+    async trashTask(id: string) {
+      const task = await mustGetTask(id);
+      if (task.deleted_at) return publicTask(task);
+      const row = await tasks.update(task.id, { deleted_at: now().toISOString() });
+      if (!row) throw new ApiError(404, 'Task not found');
+      return publicTask(row);
+    },
+    async restoreTask(id: string) {
+      const task = await mustGetTask(id);
+      if (!task.deleted_at) return publicTask(task);
+      const row = await tasks.update(task.id, { deleted_at: null });
+      if (!row) throw new ApiError(404, 'Task not found');
+      return publicTask(row);
+    },
+    // ---- projects
+    async listProjects(includeArchived: boolean, limit?: number, includeDeleted = false) {
+      const rows = sortProjects(await projects.listAll(), includeArchived, limit, includeDeleted);
+      return { count: rows.length, projects: rows.map(publicProject) };
+    },
+    async getProject(id: string) {
+      return publicProject(await mustGetProject(id));
+    },
+    async createProject(body: unknown) {
+      const fields = validateProject(body, 'create', now());
+      await checkNameFree(fields.name!);
+      fields.color ??= pickProjectColor(await projects.listAll());
+      return publicProject(await projects.insert(fields));
+    },
+    async updateProject(id: string, body: unknown) {
+      const patch = validateProject(body, 'update', now());
+      const project = await mustGetProject(id);
+      // An active project's name must be free (checked on rename, and when un-archiving).
+      const willBeActive = !project.deleted_at && (patch.archived_at !== undefined ? !patch.archived_at : !project.archived_at);
+      const unarchiving = !!project.archived_at && patch.archived_at === null;
+      if (willBeActive && (patch.name !== undefined || unarchiving)) {
+        await checkNameFree(patch.name ?? project.name, project.id);
+      }
+      if (patch.archived_at !== undefined && !!patch.archived_at === !!project.archived_at) delete patch.archived_at;
+      const row = Object.keys(patch).length ? await projects.update(project.id, patch) : project;
+      if (!row) throw new ApiError(404, 'Project not found');
+      return publicProject(row);
+    },
+    /** To the Trash. Its notes and tasks keep it, so restoring brings everything back. */
+    async trashProject(id: string) {
+      const project = await mustGetProject(id);
+      if (project.deleted_at) return publicProject(project);
+      const row = await projects.update(project.id, { deleted_at: now().toISOString() });
+      if (!row) throw new ApiError(404, 'Project not found');
+      return publicProject(row);
+    },
+    async restoreProject(id: string) {
+      const project = await mustGetProject(id);
+      if (!project.deleted_at) return publicProject(project);
+      if (!project.archived_at) await checkNameFree(project.name, project.id);
+      const row = await projects.update(project.id, { deleted_at: null });
+      if (!row) throw new ApiError(404, 'Project not found');
+      return publicProject(row);
+    },
+    // ---- notes
     async list(filters: ListFilters) {
       const rows = filterAndSort(await store.listAll(), filters);
       return { count: rows.length, notes: rows.map(publicNote) };
@@ -286,12 +661,14 @@ function makeOps(store: NotesStore, now: () => Date) {
     },
     async create(body: unknown) {
       const fields = validateFields(body, 'create');
+      await checkProject(fields);
       fields.color ??= pickColor(await store.listAll());
       return publicNote(await store.insert(fields));
     },
     async update(id: string, body: unknown) {
       const patch = validateFields(body, 'update');
       await mustGet(id);
+      await checkProject(patch);
       const row = await store.update(requireUuid(id), patch);
       if (!row) throw new ApiError(404, 'Note not found');
       return publicNote(row);
@@ -332,7 +709,36 @@ const writableProps = {
   color: { type: 'string', enum: [...COLORS], description: 'Note color.' },
   pinned: { type: 'boolean', description: 'Pinned notes show at the top of the iPhone app.' },
   on_desktop: { type: 'boolean', description: 'Show the note as a widget on the Windows desktop.' },
+  project_id: {
+    type: 'string',
+    description: 'Optional: the project (UUID from list_projects) the note belongs to; "" = no project.',
+  },
 };
+
+const taskIdSchema = {
+  type: 'object',
+  properties: { id: { type: 'string', description: 'The task id (UUID).' } },
+  required: ['id'],
+  additionalProperties: false,
+};
+
+const taskProps = {
+  title: { type: 'string', maxLength: TITLE_MAX, description: 'What to do (Hebrew or English).' },
+  details: { type: 'string', maxLength: TASK_DETAILS_MAX, description: 'Optional extra text.' },
+  due_date: {
+    type: 'string',
+    description: 'Optional due date as YYYY-MM-DD (a plain date, no time); "" = no date.',
+  },
+  project_id: { type: 'string', description: 'Optional project UUID from list_projects; "" = no project.' },
+  done: { type: 'boolean', description: 'true = mark done, false = open again.' },
+};
+
+const projectProps = {
+  name: { type: 'string', maxLength: PROJECT_NAME_MAX, description: 'Project name.' },
+  color: { type: 'string', enum: [...COLORS], description: 'Project color.' },
+};
+
+const listLimit = { type: 'integer', minimum: 1, maximum: 200, description: 'Max items to return (default 50).' };
 
 export const MCP_TOOLS = [
   {
@@ -350,6 +756,7 @@ export const MCP_TOOLS = [
         on_desktop: { type: 'boolean' },
         trash: { type: 'boolean', description: 'true = list only notes in the Trash.' },
         limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Max notes to return (default 50).' },
+        project_id: { type: 'string', description: 'Only notes of this project (UUID), or "none" for notes without one.' },
       },
       additionalProperties: false,
     },
@@ -395,6 +802,126 @@ export const MCP_TOOLS = [
     title: 'Restore a note from Trash',
     description: 'Restore a note from the Trash.',
     inputSchema: noteIdSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'list_tasks',
+    title: 'List or search tasks',
+    description:
+      'List or search tasks (the Reminders list). By default only open tasks, soonest due date first, tasks without a date last. ' +
+      'Dates are plain dates (YYYY-MM-DD) in the user\'s calendar; to find tasks due today or overdue, use due_to with today\'s date.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        q: { type: 'string', description: 'Search words; every word must appear in the title or details.' },
+        status: { type: 'string', enum: ['open', 'done', 'all'], description: 'Default open.' },
+        due_from: { type: 'string', description: 'Only tasks due on or after this date (YYYY-MM-DD).' },
+        due_to: { type: 'string', description: 'Only tasks due on or before this date (YYYY-MM-DD).' },
+        project_id: { type: 'string', description: 'Only tasks of this project (UUID), or "none" for tasks without one.' },
+        trash: { type: 'boolean', description: 'true = list only tasks in the Trash.' },
+        limit: listLimit,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'get_task',
+    title: 'Get a task',
+    description: 'Get one task by id.',
+    inputSchema: taskIdSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'create_task',
+    title: 'Create a task',
+    description: 'Create a task in the Reminders list. Needs a title. due_date and project_id are optional.',
+    inputSchema: {
+      type: 'object',
+      properties: { title: taskProps.title, details: taskProps.details, due_date: taskProps.due_date, project_id: taskProps.project_id },
+      required: ['title'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'update_task',
+    title: 'Update or complete a task',
+    description:
+      'Change a task: send only the fields to change. done=true marks it done, done=false opens it again. ' +
+      'title and details REPLACE the old text.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: taskIdSchema.properties.id, ...taskProps },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'delete_task',
+    title: 'Delete a task (to Trash)',
+    description: 'Move a task to the Trash. It can be restored with restore_task. Confirm with the user first.',
+    inputSchema: taskIdSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'restore_task',
+    title: 'Restore a task from Trash',
+    description: 'Restore a task from the Trash.',
+    inputSchema: taskIdSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'list_projects',
+    title: 'List projects',
+    description: 'List the user\'s projects (name, color). Notes and tasks can belong to a project. Archived projects are hidden unless include_archived=true; Trash ones are not listed.',
+    inputSchema: {
+      type: 'object',
+      properties: { include_archived: { type: 'boolean' }, limit: listLimit },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'create_project',
+    title: 'Create a project',
+    description: 'Create a project. Needs a name that no active project has. Without a color, it gets one that is not in use yet.',
+    inputSchema: { type: 'object', properties: projectProps, required: ['name'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'update_project',
+    title: 'Rename, recolor or archive a project',
+    description:
+      'Change a project: name, color, or archived (true hides it from the filter, false brings it back). ' +
+      'Archiving never deletes anything: its notes and tasks keep it. To remove a project, use delete_project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The project id (UUID).' },
+        ...projectProps,
+        archived: { type: 'boolean' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'delete_project',
+    title: 'Delete a project (to Trash)',
+    description:
+      'Move a project to the Trash. Its notes and tasks are not deleted and keep it, so restore_project brings everything back. ' +
+      'Confirm with the user first.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The project id (UUID).' } }, required: ['id'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'restore_project',
+    title: 'Restore a project from Trash',
+    description: 'Restore a project from the Trash by its id.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The project id (UUID).' } }, required: ['id'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
@@ -443,6 +970,35 @@ async function callTool(ops: ReturnType<typeof makeOps>, name: string, args: Rec
       return ops.trash(id as string);
     case 'restore_note':
       return ops.restore(id as string);
+    case 'list_tasks': {
+      const filters = parseTaskFilters(rest);
+      delete filters.include_deleted;
+      if (filters.limit && filters.limit > 200) filters.limit = 200;
+      return ops.listTasks(filters);
+    }
+    case 'get_task':
+      return ops.getTask(id as string);
+    case 'create_task':
+      return ops.createTask(rest);
+    case 'update_task':
+      return ops.updateTask(id as string, rest);
+    case 'delete_task':
+      return ops.trashTask(id as string);
+    case 'restore_task':
+      return ops.restoreTask(id as string);
+    case 'list_projects': {
+      const includeArchived = given(rest, 'include_archived') ? parseBool(rest.include_archived, 'include_archived') : false;
+      const limit = given(rest, 'limit') ? Math.min(parseLimit(rest.limit), 200) : undefined;
+      return ops.listProjects(includeArchived, limit);
+    }
+    case 'create_project':
+      return ops.createProject(rest);
+    case 'update_project':
+      return ops.updateProject(id as string, rest);
+    case 'delete_project':
+      return ops.trashProject(id as string);
+    case 'restore_project':
+      return ops.restoreProject(id as string);
     default:
       throw new ApiError(404, `Unknown tool: ${name}`);
   }
@@ -466,7 +1022,9 @@ async function handleRpc(ops: ReturnType<typeof makeOps>, msg: JsonRpcMessage): 
         serverInfo: SERVER_INFO,
         instructions:
           'DriftNote is the user\'s personal sticky notes, synced to their iPhone and Windows desktop. ' +
-          'Notes may be in Hebrew or English. Deleting moves a note to the Trash; ask before deleting.',
+          'Notes may be in Hebrew or English. Deleting moves a note to the Trash; ask before deleting. ' +
+          'It also has tasks (the Reminders list: a title, an optional due date, done or open) and projects ' +
+          '(a name and a color) that notes and tasks can belong to. Due dates are plain dates (YYYY-MM-DD).',
       });
     }
     case 'ping':
@@ -515,7 +1073,7 @@ async function readJson(req: Request): Promise<unknown> {
 }
 
 export function createHandler(opts: HandlerOptions): (req: Request) => Promise<Response> {
-  const ops = makeOps(opts.store, opts.now ?? (() => new Date()));
+  const ops = makeOps(opts.store, opts.tasks, opts.projects, opts.now ?? (() => new Date()));
   const openapi = buildOpenApi(opts.publicBaseUrl);
 
   async function authorized(req: Request, pathKey: string | null): Promise<boolean> {
@@ -577,6 +1135,52 @@ export function createHandler(opts: HandlerOptions): (req: Request) => Promise<R
         }
         if (parts.length === 3 && parts[2] === 'restore') {
           if (method === 'POST') return json(await ops.restore(id));
+          return empty(405, { Allow: 'POST, OPTIONS' });
+        }
+      }
+
+      if (path === '/tasks' || path.startsWith('/tasks/')) {
+        if (!(await authorized(req, null))) return errorResponse(401, 'Missing or wrong API key');
+        const parts = path.split('/').filter(Boolean); // ['tasks', id?, 'restore'?]
+        const id = parts[1];
+        if (parts.length === 1) {
+          if (method === 'GET') return json(await ops.listTasks(parseTaskFilters(Object.fromEntries(url.searchParams))));
+          if (method === 'POST') return json(await ops.createTask(await readJson(req)), 201);
+          return empty(405, { Allow: 'GET, POST, OPTIONS' });
+        }
+        if (parts.length === 2) {
+          if (method === 'GET') return json(await ops.getTask(id));
+          if (method === 'PATCH') return json(await ops.updateTask(id, await readJson(req)));
+          if (method === 'DELETE') return json(await ops.trashTask(id));
+          return empty(405, { Allow: 'GET, PATCH, DELETE, OPTIONS' });
+        }
+        if (parts.length === 3 && parts[2] === 'restore') {
+          if (method === 'POST') return json(await ops.restoreTask(id));
+          return empty(405, { Allow: 'POST, OPTIONS' });
+        }
+      }
+
+      if (path === '/projects' || path.startsWith('/projects/')) {
+        if (!(await authorized(req, null))) return errorResponse(401, 'Missing or wrong API key');
+        const parts = path.split('/').filter(Boolean); // ['projects', id?, 'restore'?]
+        if (parts.length === 1) {
+          if (method === 'GET') {
+            const q = Object.fromEntries(url.searchParams);
+            const includeArchived = given(q, 'include_archived') ? parseBool(q.include_archived, 'include_archived') : false;
+            const includeDeleted = given(q, 'include_deleted') ? parseBool(q.include_deleted, 'include_deleted') : false;
+            return json(await ops.listProjects(includeArchived, given(q, 'limit') ? parseLimit(q.limit) : undefined, includeDeleted));
+          }
+          if (method === 'POST') return json(await ops.createProject(await readJson(req)), 201);
+          return empty(405, { Allow: 'GET, POST, OPTIONS' });
+        }
+        if (parts.length === 2) {
+          if (method === 'GET') return json(await ops.getProject(parts[1]));
+          if (method === 'PATCH') return json(await ops.updateProject(parts[1], await readJson(req)));
+          if (method === 'DELETE') return json(await ops.trashProject(parts[1]));
+          return empty(405, { Allow: 'GET, PATCH, DELETE, OPTIONS' });
+        }
+        if (parts.length === 3 && parts[2] === 'restore') {
+          if (method === 'POST') return json(await ops.restoreProject(parts[1]));
           return empty(405, { Allow: 'POST, OPTIONS' });
         }
       }
