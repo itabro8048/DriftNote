@@ -154,7 +154,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 14px; cursor
 ::selection { background: color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* ---------- text tools along the bottom (only while the note is focused) ---------- */
-.toolbar { flex: none; display: flex; align-items: center; gap: 1px; padding: 4px 6px 6px; }
+.toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 1px; padding: 4px 6px 6px; } /* narrow notes: two lines */
 body:not(.focused) .toolbar { display: none; }
 .rt-btn {
   width: 30px; height: 30px; border-radius: 5px; display: grid; place-items: center; flex: none;

@@ -1,5 +1,7 @@
 // DriftNote hub (hidden window): the only Supabase client on the PC.
-// Owns the session, one realtime channel, and the full note list, which it broadcasts to the main process.
+// Owns the session, one realtime channel, and the full lists of notes, tasks and projects, which it
+// broadcasts to the main process. When the server sends a task reminder to the phone, the same alert
+// arrives here as a realtime change (remind_sent_at) and is passed on as a Windows notification.
 (function () {
   'use strict';
   const api = window.driftnote;
@@ -12,6 +14,9 @@
   let user = null;
   let status = 'starting'; // starting | signedOut | connecting | online | offline
   let notes = new Map();
+  let tasks = new Map();
+  let projects = new Map();
+  const ALERT_FRESH_MS = 3 * 60 * 1000; // an alert older than this (e.g. after sleep) is not shown
   let channel = null;
   let retryTimer = null;
   let retryDelay = 2000;
@@ -27,39 +32,63 @@
         user: user ? { id: user.id, email: user.email } : null,
         status,
         notes: [...notes.values()],
+        tasks: [...tasks.values()],
+        projects: [...projects.values()],
       });
     });
   }
 
   /** Apply a row only if it is not older than what we have (updated_at >= local). */
-  function mergeRow(row) {
-    const cur = notes.get(row.id);
-    if (!cur || row.updated_at >= cur.updated_at) notes.set(row.id, row);
+  function mergeInto(map, row) {
+    const cur = map.get(row.id);
+    if (!cur || row.updated_at >= cur.updated_at) map.set(row.id, row);
   }
+  const mergeRow = (row) => mergeInto(notes, row);
+  const TABLES = { notes: () => notes, tasks: () => tasks, projects: () => projects };
 
   // ---- loading ----
   async function reload() {
     if (!user) return;
-    const { data, error } = await sb.from('notes').select('*');
-    if (error) {
-      console.error('reload failed', error.message);
+    const [n, t, p] = await Promise.all(['notes', 'tasks', 'projects'].map((table) => sb.from(table).select('*')));
+    if (n.error) {
+      console.error('reload failed', n.error.message);
       status = 'offline';
       publish();
       return;
     }
-    notes = new Map(data.map((n) => [n.id, n]));
+    notes = new Map(n.data.map((r) => [r.id, r]));
+    // tasks and projects load on their own, so notes still work if they fail
+    if (!t.error) tasks = new Map(t.data.map((r) => [r.id, r])); else console.warn('tasks load failed', t.error.message);
+    if (!p.error) projects = new Map(p.data.map((r) => [r.id, r])); else console.warn('projects load failed', p.error.message);
     publish();
   }
 
   // ---- realtime ----
   function onChange(payload) {
+    const map = (TABLES[payload.table] || TABLES.notes)();
     if (payload.eventType === 'DELETE') {
       // With RLS on, DELETE payloads only carry the primary key.
-      if (payload.old && payload.old.id) notes.delete(payload.old.id);
+      if (payload.old && payload.old.id) map.delete(payload.old.id);
     } else if (payload.new && payload.new.id) {
-      mergeRow(payload.new);
+      if (map === tasks) checkAlert(tasks.get(payload.new.id), payload.new);
+      mergeInto(map, payload.new);
     }
     publish();
+  }
+
+  /** The server just sent a reminder for this task (to the phone): show it on Windows too. */
+  function checkAlert(prev, row) {
+    const sent = row.remind_sent_at;
+    if (!sent || (prev && prev.remind_sent_at === sent)) {
+      // no new alert; if it stopped (done, Trash, new time), its Windows notification goes away
+      if (prev && prev.remind_sent_at && (row.done_at || row.deleted_at || row.remind_at !== prev.remind_at)) {
+        api.send('hub:alertClear', { id: row.id });
+      }
+      return;
+    }
+    if (row.done_at || row.deleted_at || Date.now() - Date.parse(sent) > ALERT_FRESH_MS) return;
+    const late = row.remind_count === 1 && Date.parse(sent) - Date.parse(row.remind_at) > 3600e3;
+    api.send('hub:alert', { id: row.id, title: row.title, count: row.remind_count, late });
   }
 
   async function unsubscribe() {
@@ -82,7 +111,9 @@
     // No filter: Supabase can't filter DELETE events. RLS still scopes inserts/updates to me.
     const ch = sb
       .channel('driftnote-hub')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, onChange);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, onChange);
     channel = ch;
     ch.subscribe((st, err) => {
       if (ch !== channel || ch.__intentional) return;
@@ -115,6 +146,8 @@
       if (!user) {
         await unsubscribe();
         notes = new Map();
+        tasks = new Map();
+        projects = new Map();
         status = 'signedOut';
         publish();
       } else if (changed || event === 'INITIAL_SESSION') {
@@ -171,6 +204,26 @@
     },
     async restore({ id }) {
       return methods.update({ id, patch: { deleted_at: null } });
+    },
+    // tasks (the Reminders tab); projects are managed in the phone app
+    async taskCreate({ fields }) {
+      const row = check(await sb.from('tasks').insert(fields).select('*').single());
+      mergeInto(tasks, row);
+      publish();
+      return row;
+    },
+    async taskUpdate({ id, patch }) {
+      const cur = tasks.get(id);
+      if (cur) { tasks.set(id, { ...cur, ...patch }); publish(); } // optimistic
+      try {
+        const row = check(await sb.from('tasks').update(patch).eq('id', id).select('*').single());
+        mergeInto(tasks, row);
+        publish();
+        return row;
+      } catch (e) {
+        reload();
+        throw e;
+      }
     },
     async purge({ id }) {
       check(await sb.from('notes').delete().eq('id', id));
