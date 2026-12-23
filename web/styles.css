@@ -242,7 +242,18 @@ h1 { font-size: 28px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
 }
 
 /* ---------- reminders ---------- */
-#remindersPane { padding: 0 16px calc(150px + var(--safe-bottom)); }
+#remindersPane, #homePane { padding: 0 16px calc(150px + var(--safe-bottom)); }
+.homeempty { color: var(--muted); margin: 4px 2px 8px; font-size: 15px; }
+.seeall { color: var(--accent); font-weight: 600; font-size: 15px; padding: 6px 2px; }
+.seeall::after { content: " ›"; }
+.newrow {
+  display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: start; background: var(--surface); border-radius: 12px;
+  padding: 11px 12px; margin-bottom: 7px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+.newrow:active { background: var(--hover); }
+.nicon { width: 22px; height: 22px; flex: none; margin-top: 1px; border-radius: 6px; }
+.nicon.note { background: var(--strong); }
+.nicon.task { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--muted); }
 .todayline { margin: 0 2px 4px; color: var(--muted); font-size: 15px; }
 .todayline b { color: var(--ink); }
 .section.late { color: var(--danger); }

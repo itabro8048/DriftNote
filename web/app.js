@@ -79,8 +79,10 @@
     const cur = map.get(row.id);
     if (!cur || row.updated_at >= cur.updated_at) map.set(row.id, row);
   }
-  const mergeRow = (row) => mergeInto(notes, row);
-  const mergeTask = (row) => mergeInto(tasks, row);
+  // Rows this phone saved (id -> updated_at), so Home's "new" list leaves out your own changes.
+  const mine = new Map();
+  const mergeRow = (row) => { mine.set(row.id, row.updated_at); mergeInto(notes, row); };
+  const mergeTask = (row) => { mine.set(row.id, row.updated_at); mergeInto(tasks, row); };
   const mergeProject = (row) => mergeInto(projects, row);
 
   // small local settings (this device only)
@@ -121,7 +123,12 @@
 
   // ============================================================ list
   let renderQueued = false;
-  let tab = prefs.get('tab', 'reminders') === 'notes' ? 'notes' : 'reminders';
+  let tab = 'home'; // the app always opens on Home
+  // Home's "New since you last looked": changes after the time the app was last left.
+  const DAY_MS = 24 * 3600 * 1000;
+  let seenSince = prefs.get('seen', null) || new Date(Date.now() - DAY_MS).toISOString();
+  let hiddenAt = 0;
+  const AWAY_MS = 10 * 60 * 1000; // back after this long: start again on Home
   let filter = prefs.get('project', ''); // '' = all projects
 
   function renderList() {
@@ -133,16 +140,17 @@
       renderTabs();
       renderProjectBar();
       renderReminders();
+      if (tab === 'home') renderHome();
       if (tab === 'notes') renderNotes();
     });
   }
 
   function renderTabs() {
-    const reminders = tab === 'reminders';
-    $('listTitle').textContent = reminders ? 'Reminders' : 'Notes';
-    $('remindersPane').hidden = !reminders;
-    $('notesPane').hidden = reminders;
-    $('fab').setAttribute('aria-label', reminders ? 'New task' : 'New note');
+    $('listTitle').textContent = { home: 'Home', reminders: 'Reminders', notes: 'Notes' }[tab];
+    $('homePane').hidden = tab !== 'home';
+    $('remindersPane').hidden = tab !== 'reminders';
+    $('notesPane').hidden = tab !== 'notes';
+    $('fab').setAttribute('aria-label', tab === 'reminders' ? 'New task' : 'New note');
     document.querySelectorAll('.tab').forEach((b) => {
       if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
@@ -152,7 +160,6 @@
   function setTab(next) {
     if (next === tab) { window.scrollTo(0, 0); return; }
     tab = next;
-    prefs.set('tab', tab);
     window.scrollTo(0, 0);
     renderList();
   }
@@ -264,6 +271,46 @@
     const any = parts.length > 0;
     $('tasksEmpty').hidden = any;
     $('tasksEmpty').textContent = filter ? 'No tasks in this project yet. Tap + to add one.' : 'No tasks yet. Tap + to add one.';
+  }
+
+  // ---- home
+  let showAllNew = false;
+  function renderHome() {
+    const inFilter = (r) => !filter || r.project_id === filter;
+    $('homeDate').textContent = T.longDate(today);
+
+    const up = T.comingUp([...tasks.values()].filter(inFilter), today);
+    $('homeTasks').replaceChildren(...up.list.map(taskRow));
+    $('homeTasksEmpty').hidden = up.total > 0;
+    $('homeAll').textContent = up.total > up.list.length ? `All reminders (${up.total} coming up)` : 'All reminders';
+
+    const fresh = T.changedSince([...notes.values()].filter(inFilter), [...tasks.values()].filter(inFilter), seenSince)
+      .filter((x) => mine.get(x.row.id) !== x.row.updated_at);
+    const shown = showAllNew ? fresh : fresh.slice(0, 5);
+    $('homeNew').replaceChildren(...shown.map(newRow));
+    $('homeNewEmpty').hidden = fresh.length > 0;
+    $('homeMore').hidden = shown.length === fresh.length;
+    $('homeMore').textContent = `Show ${fresh.length - shown.length} more`;
+  }
+
+  function newRow({ kind, row, isNew }) {
+    const b = el('button', 'newrow');
+    b.type = 'button';
+    const icon = el('span', 'nicon ' + kind);
+    if (kind === 'note') icon.dataset.color = row.color;
+    const main = el('div', 'tmain');
+    const firstLine = kind === 'note' ? (row.content || '').split('\n').find((l) => l.trim()) || '' : '';
+    const title = kind === 'note' ? row.title || firstLine || 'Untitled note' : row.title;
+    const tt = el('div', 'tt', title);
+    b.dir = R.lineDir(title) || 'ltr';
+    const meta = el('div', 'tmeta');
+    const what = kind === 'note' ? (isNew ? 'New note' : 'Changed note') : row.done_at ? 'Task done' : isNew ? 'New task' : 'Changed task';
+    meta.append(el('span', '', `${what} · ${T.ago(row.updated_at)}`));
+    if (!filter) { const tag = projectTag(row.project_id); if (tag) meta.append(tag); }
+    main.append(tt, meta);
+    b.append(icon, main);
+    b.addEventListener('click', () => (kind === 'note' ? openEditor(row.id) : openTask(row.id)));
+    return b;
   }
 
   function taskRow(t) {
@@ -417,12 +464,26 @@
   // iOS suspends background pages and kills their sockets: reconnect and reload on return.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      if (hiddenAt && Date.now() - hiddenAt >= AWAY_MS) {
+        // away for a while: a fresh start on Home, with what changed since you left
+        seenSince = prefs.get('seen', seenSince);
+        showAllNew = false;
+        tab = 'home';
+        window.scrollTo(0, 0);
+      }
+      hiddenAt = 0;
       if (user) { subscribe(); reload(); }
+      renderList();
     } else {
+      leaving();
       editorSave();
     }
   });
-  window.addEventListener('pagehide', () => editorSave());
+  function leaving() {
+    hiddenAt = Date.now();
+    prefs.set('seen', new Date().toISOString());
+  }
+  window.addEventListener('pagehide', () => { leaving(); editorSave(); });
   window.addEventListener('online', () => { updateOffline(); if (user) subscribe(); });
   window.addEventListener('offline', updateOffline);
 
@@ -858,6 +919,8 @@
   $('fab').addEventListener('click', () => (tab === 'reminders' ? openTask(null) : openEditor(null)));
   $('search').addEventListener('input', renderList);
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+  $('homeAll').addEventListener('click', () => setTab('reminders'));
+  $('homeMore').addEventListener('click', () => { showAllNew = true; renderList(); });
   // a new day while the app stays open
   setInterval(() => { if (T.localDate() !== today) renderList(); }, 60000);
 

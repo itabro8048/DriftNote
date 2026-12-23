@@ -57,3 +57,48 @@ test('groupTasks puts each task in one group, in order, and skips the Trash', ()
   assert.deepEqual(ids(g.done), [8]);
   assert.equal(g.open, 3);
 });
+
+test('comingUp: late and the next 3 days, open only, late first, at most 5', () => {
+  const T2 = T;
+  const rows = [
+    { id: 'a', due_date: '2026-12-26', created_at: '1' },
+    { id: 'b', due_date: '2026-12-27', created_at: '2' }, // 4 days away: out
+    { id: 'c', due_date: '2026-12-20', created_at: '3' },
+    { id: 'd', due_date: '2026-12-23', created_at: '4' },
+    { id: 'e', due_date: '2026-12-23', created_at: '5', done_at: 'x' },
+    { id: 'f', due_date: '2026-12-24', created_at: '6', deleted_at: 'x' },
+    { id: 'g', created_at: '7' },
+  ];
+  const r = T2.comingUp(rows, '2026-12-23');
+  assert.deepEqual(r.list.map((t) => t.id), ['c', 'd', 'a']);
+  assert.equal(r.total, 3);
+  assert.equal(T2.comingUp(rows, '2026-12-23', 3, 2).list.length, 2);
+  // over the spring summer-time change: 27 Mar + 3 days = 30 Mar
+  assert.deepEqual(T2.comingUp([{ id: 'x', due_date: '2026-03-30', created_at: '1' }], '2026-03-27').list.map((t) => t.id), ['x']);
+});
+
+test('changedSince: newer than the last visit, newest first, Trash left out, any time format', () => {
+  const T2 = T;
+  const since = '2026-12-23T10:00:00.000Z';
+  const notes = [
+    { id: 'n1', created_at: '2026-12-01T00:00:00+00:00', updated_at: '2026-12-23T10:00:00.000500+00:00' }, // same millisecond: not newer
+    { id: 'n2', created_at: '2026-12-23T11:00:00+00:00', updated_at: '2026-12-23T11:00:00+00:00' },
+    { id: 'n3', created_at: '2026-12-01T00:00:00+00:00', updated_at: '2026-12-23T09:59:59+00:00' },
+    { id: 'n4', created_at: '2026-12-23T12:00:00+00:00', updated_at: '2026-12-23T12:00:00+00:00', deleted_at: 'x' },
+  ];
+  const tasks = [{ id: 't1', created_at: '2026-12-23T10:30:00Z', updated_at: '2026-12-23T10:30:00Z' }];
+  const r = T2.changedSince(notes, tasks, since);
+  assert.deepEqual(r.map((x) => x.row.id), ['n2', 't1']);
+  assert.deepEqual(r.map((x) => x.isNew), [true, true]);
+  const r2 = T2.changedSince(notes, [], '2026-12-23T09:00:00Z');
+  assert.deepEqual(r2.map((x) => [x.row.id, x.isNew]), [['n2', true], ['n1', false], ['n3', false]]);
+});
+
+test('ago: minutes, hours, then day labels', () => {
+  const T2 = T;
+  const now = new Date('2026-12-23T12:00:00+02:00');
+  assert.equal(T2.ago('2026-12-23T11:59:40+02:00', now), 'just now');
+  assert.equal(T2.ago('2026-12-23T11:15:00+02:00', now), '45 min ago');
+  assert.equal(T2.ago('2026-12-23T08:00:00+02:00', now), '4 h ago');
+  assert.equal(T2.ago('2026-12-22T20:00:00+02:00', now), 'Yesterday');
+});
