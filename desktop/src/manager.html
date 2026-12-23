@@ -41,15 +41,65 @@
         <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5L16 16"/></svg>
         <input id="search" type="search" dir="auto" placeholder="Search…" autocomplete="off">
       </div>
+      <div id="projectBar" class="chips" role="toolbar" aria-label="Project filter" hidden></div>
       <div class="tabs" role="tablist">
         <button id="tabNotes" role="tab" aria-selected="true">Notes <span id="countNotes" class="count"></span></button>
+        <button id="tabReminders" role="tab" aria-selected="false">Reminders <span id="countReminders" class="count"></span></button>
         <button id="tabTrash" role="tab" aria-selected="false">Trash <span id="countTrash" class="count"></span></button>
       </div>
     </header>
     <ul id="list"></ul>
+    <div id="tasksPane" hidden>
+      <form id="quickAdd" autocomplete="off">
+        <input id="quickTitle" placeholder="Add a task for today… (Enter)" maxlength="500" dir="auto">
+      </form>
+      <p id="todayLine" class="todayline"></p>
+      <div id="taskGroups"></div>
+    </div>
     <div id="empty" class="empty" hidden></div>
   </section>
+
+  <!-- task editor -->
+  <div id="taskPanel" class="overlay" hidden>
+    <form id="taskForm" class="panel" role="dialog" aria-modal="true" aria-labelledby="taskPanelTitle" autocomplete="off">
+      <h2 id="taskPanelTitle">Task</h2>
+      <input id="taskTitle" placeholder="What to do?" maxlength="500" dir="auto">
+      <textarea id="taskDetails" placeholder="Details (optional)" rows="2" maxlength="5000" dir="auto"></textarea>
+      <h3>Due</h3>
+      <div id="dueChoices" class="choices">
+        <button type="button" data-due="today">Today</button>
+        <button type="button" data-due="tomorrow">Tomorrow</button>
+        <button type="button" data-due="week">Next week</button>
+        <button type="button" data-due="none">No date</button>
+        <input id="taskDate" type="date" aria-label="Due date">
+      </div>
+      <h3>Reminder</h3>
+      <div id="snoozeBar" class="choices snooze" hidden>
+        <span>Snooze</span>
+        <button type="button" data-snooze="m10">10 min</button>
+        <button type="button" data-snooze="h1">1 hour</button>
+        <button type="button" data-snooze="morning">Tomorrow morning</button>
+      </div>
+      <div id="remindChoices" class="choices">
+        <button type="button" data-remind="off">Off</button>
+        <button type="button" data-remind="hour">In 1 hour</button>
+        <button type="button" data-remind="evening">This evening</button>
+        <button type="button" data-remind="morning">Tomorrow 9:00</button>
+        <input id="taskRemind" type="datetime-local" aria-label="Reminder time">
+      </div>
+      <p id="remindHint" class="muted small" hidden>Shows on your phone and here, then every 5 minutes (up to 12 times) until it's done. Focus and Do Not Disturb can hide it.</p>
+      <h3>Project</h3>
+      <select id="taskProject"></select>
+      <div class="panelfoot">
+        <button type="button" id="taskDelete" class="danger" hidden>Delete</button>
+        <div class="spacer"></div>
+        <button type="button" id="taskCancel">Cancel</button>
+        <button type="submit" id="taskSave" class="primary">Save</button>
+      </div>
+    </form>
+  </div>
   <script src="richtext.js"></script>
+  <script src="tasks.js"></script>
   <script src="manager.js"></script>
 </body>
 </html>

@@ -1,9 +1,10 @@
 // DriftNote desktop: main process.
 // - A hidden "hub" window owns the single Supabase client and realtime channel.
 // - The main process mirrors the hub's note list into one frameless window per on_desktop note.
-// - The "All notes" manager window handles sign-in, choosing widgets, and the Trash.
+// - The "All notes" manager window handles sign-in, choosing widgets, the Trash, and the Reminders tab.
+// - Task reminders the server sends to the phone also show here as Windows notifications (see hub.js).
 const {
-  app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, nativeTheme, powerMonitor, screen, shell,
+  app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, nativeTheme, powerMonitor, screen, shell,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -41,7 +42,7 @@ let updateReady = false;
 let manualUpdateCheck = false;
 let shownLoginOnce = false;
 
-let state = { user: null, status: 'starting', notes: [] };
+let state = { user: null, status: 'starting', notes: [], tasks: [], projects: [] };
 let notesById = new Map();
 const noteWindows = new Map(); // id -> { win, lastSentJson, closingBySync, flushedForClose, finalText, geomTimer }
 
@@ -308,6 +309,37 @@ app.on('before-quit', (e) => {
   prepareQuit().then(() => app.quit());
 });
 
+// ---------------------------------------------------------------- reminders as Windows notifications
+const MAX_ALERTS = 12;
+const alerts = new Map(); // task id -> Notification (kept so clicks keep working and it can be closed)
+
+ipcMain.on('hub:alert', (event, { id, title, count, late }) => {
+  if (!hub || event.sender !== hub.webContents || !Notification.isSupported()) return;
+  const body = late ? 'Missed reminder' : count <= 1 ? 'Reminder' : `Reminder (${count} of ${MAX_ALERTS})`;
+  const old = alerts.get(id);
+  if (old) old.close();
+  const n = new Notification({ title: String(title || 'DriftNote').slice(0, 200), body, icon: ICON, timeoutType: 'never' });
+  n.on('click', () => openTaskInManager(id));
+  n.on('close', () => { if (alerts.get(id) === n) alerts.delete(id); });
+  alerts.set(id, n);
+  n.show();
+  console.log(`[alert] ${id} ${body}`);
+});
+
+ipcMain.on('hub:alertClear', (event, { id }) => {
+  if (!hub || event.sender !== hub.webContents) return;
+  const n = alerts.get(id);
+  if (n) { alerts.delete(id); n.close(); }
+  console.log(`[alert-clear] ${id}`);
+});
+
+function openTaskInManager(id) {
+  showManager();
+  const send = () => manager.webContents.send('app:openTask', id);
+  if (manager.webContents.isLoading()) manager.webContents.once('did-finish-load', send);
+  else send();
+}
+
 // ---------------------------------------------------------------- manager window
 function showManager() {
   if (manager && !manager.isDestroyed()) {
@@ -389,6 +421,8 @@ ipcMain.handle('db:update', (_e, { id, patch }) => hubCall('update', { id, patch
 ipcMain.handle('db:trash', (_e, id) => hubCall('trash', { id }));
 ipcMain.handle('db:restore', (_e, id) => hubCall('restore', { id }));
 ipcMain.handle('db:purge', (_e, id) => hubCall('purge', { id }));
+ipcMain.handle('db:taskCreate', (_e, fields) => hubCall('taskCreate', { fields }));
+ipcMain.handle('db:taskUpdate', (_e, { id, patch }) => hubCall('taskUpdate', { id, patch }));
 
 // ---------------------------------------------------------------- tray
 function newNoteFromTray() {
@@ -502,7 +536,7 @@ if (DEBUG) {
     });
     wc.on('preload-error', (_ev, p, err) => console.log(`[preload-error] ${p}: ${err}`));
   });
-  ipcMain.on('hub:state', (_e, s) => console.log(`[hub:state] user=${s.user && s.user.email} status=${s.status} notes=${s.notes.length}`));
+  ipcMain.on('hub:state', (_e, s) => console.log(`[hub:state] user=${s.user && s.user.email} status=${s.status} notes=${s.notes.length} tasks=${(s.tasks || []).length}`));
 }
 
 // ---------------------------------------------------------------- app lifecycle

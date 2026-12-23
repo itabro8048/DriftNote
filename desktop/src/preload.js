@@ -6,9 +6,10 @@ const INVOKE = new Set([
   'auth:signIn', 'auth:signOut',
   'note:get', 'note:show', 'note:hide',
   'db:create', 'db:update', 'db:trash', 'db:restore', 'db:purge',
+  'db:taskCreate', 'db:taskUpdate',
 ]);
-const SEND = new Set(['hub:state', 'hub:reply', 'note:flushDone']);
-const RECEIVE = new Set(['hub:call', 'hub:reload', 'app:state', 'note:data', 'note:flush', 'note:prefs']);
+const SEND = new Set(['hub:state', 'hub:reply', 'note:flushDone', 'hub:alert', 'hub:alertClear']);
+const RECEIVE = new Set(['hub:call', 'hub:reload', 'app:state', 'note:data', 'note:flush', 'note:prefs', 'app:openTask']);
 
 contextBridge.exposeInMainWorld('driftnote', {
   invoke(channel, ...args) {
