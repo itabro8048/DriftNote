@@ -278,6 +278,7 @@ select.field { appearance: none; -webkit-appearance: none; }
 .prow .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .prow .hint { color: var(--muted); font-size: 14px; }
 .prow .restore { color: var(--accent); font-weight: 600; font-size: 15px; }
+.prow .restore.forever { color: var(--danger); }
 .pform { display: flex; flex-direction: column; gap: 10px; }
 .pform .row { display: flex; gap: 8px; }
 .pform .row > * { flex: 1; }

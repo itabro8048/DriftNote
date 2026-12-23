@@ -206,9 +206,10 @@ export function buildOpenApi(baseUrl: string) {
         get: {
           operationId: 'listProjects',
           summary: 'List projects',
-          description: 'List projects (name, color). Notes and tasks can belong to one. Archived projects only with include_archived=true.',
+          description: 'List projects (name, color). Notes and tasks can belong to one. Archived projects only with include_archived=true; Trash ones only with include_deleted=true.',
           parameters: [
             { name: 'include_archived', in: 'query', schema: { type: 'boolean' } },
+            { name: 'include_deleted', in: 'query', description: 'Also list projects in the Trash.', schema: { type: 'boolean' } },
             { name: 'limit', in: 'query', description: 'Max projects (default 50).', schema: { type: 'integer', minimum: 1, maximum: 200 } },
           ],
           responses: { '200': listOf('projects', '#/components/schemas/Project', 'Projects.'), ...errors },
@@ -235,12 +236,29 @@ export function buildOpenApi(baseUrl: string) {
         patch: {
           operationId: 'updateProject',
           summary: 'Rename, recolor or archive a project',
-          description: 'Change name, color or archived. Archiving hides it from the filter and never deletes: its notes and tasks keep it. Projects cannot be deleted.',
+          description: 'Change name, color or archived. Archiving hides it from the filter and never deletes: its notes and tasks keep it. To remove one, use deleteProject.',
           parameters: [projectIdParam],
           requestBody: {
             required: true,
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ProjectInput' } } },
           },
+          responses: { '200': projectResponse, ...errors },
+        },
+        delete: {
+          operationId: 'deleteProject',
+          summary: 'Move a project to the Trash',
+          description: 'Move a project to the Trash. Its notes and tasks are not deleted and keep it, so restoreProject brings everything back. Confirm with the user first.',
+          'x-openai-isConsequential': true,
+          parameters: [projectIdParam],
+          responses: { '200': projectResponse, ...errors },
+        },
+      },
+      '/projects/{id}/restore': {
+        post: {
+          operationId: 'restoreProject',
+          summary: 'Restore a project from the Trash',
+          description: 'Restore a project from the Trash.',
+          parameters: [projectIdParam],
           responses: { '200': projectResponse, ...errors },
         },
       },
@@ -318,6 +336,8 @@ export function buildOpenApi(baseUrl: string) {
             color: { type: 'string', enum: COLORS },
             archived: { type: 'boolean' },
             archived_at: { type: ['string', 'null'], format: 'date-time' },
+            in_trash: { type: 'boolean' },
+            deleted_at: { type: ['string', 'null'], format: 'date-time' },
             created_at: { type: 'string', format: 'date-time' },
             updated_at: { type: 'string', format: 'date-time' },
           },

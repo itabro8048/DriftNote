@@ -30,7 +30,7 @@ jobs:
           day="$(date -u +%Y-%m-%d)"
           base="https://${{ vars.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/notes-api"
           curl -sf -H "Authorization: Bearer $NOTES_API_KEY" "$base/tasks?include_deleted=true&limit=5000" -o "driftnote-tasks-$day.json"
-          curl -sf -H "Authorization: Bearer $NOTES_API_KEY" "$base/projects?include_archived=true&limit=5000" -o "driftnote-projects-$day.json"
+          curl -sf -H "Authorization: Bearer $NOTES_API_KEY" "$base/projects?include_archived=true&include_deleted=true&limit=5000" -o "driftnote-projects-$day.json"
           tasks=$(jq '.count' "driftnote-tasks-$day.json")
           projects=$(jq '.count' "driftnote-projects-$day.json")
           echo "Backed up $tasks tasks and $projects projects"

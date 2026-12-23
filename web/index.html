@@ -187,10 +187,13 @@
           <button type="button" id="projectEditCancel" class="secondary" hidden>Cancel</button>
         </div>
         <button type="button" id="projectArchive" class="secondary" hidden>Archive project</button>
-        <p id="projectArchiveHint" class="muted" hidden>Archiving hides the project from the filter. Its notes and tasks stay, and you can bring it back any time.</p>
+        <button type="button" id="projectTrash" class="secondary danger" hidden>Move to Trash</button>
+        <p id="projectArchiveHint" class="muted" hidden>Archive hides the project from the filter; bring it back any time. Trash removes it; restore it, or delete it forever from the Trash. Its notes and tasks always stay.</p>
       </form>
       <h3 id="archivedHead" hidden>Archived</h3>
       <div id="archivedList" class="plist"></div>
+      <h3 id="trashHead" hidden>Trash</h3>
+      <div id="trashList" class="plist"></div>
     </div>
   </div>
 

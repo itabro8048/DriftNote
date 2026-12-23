@@ -178,11 +178,11 @@
   }
 
   // ---- projects: filter bar
-  const activeProjects = () => [...projects.values()].filter((p) => !p.archived_at).sort((a, b) => a.name.localeCompare(b.name));
+  const activeProjects = () => [...projects.values()].filter((p) => !p.archived_at && !p.deleted_at).sort((a, b) => a.name.localeCompare(b.name));
 
   function projectTag(id) {
     const p = id && projects.get(id);
-    if (!p) return null;
+    if (!p || p.deleted_at) return null;
     const tag = el('span', 'ptag');
     const dot = el('i', 'dot');
     dot.dataset.color = p.color;
@@ -191,7 +191,7 @@
   }
 
   function renderProjectBar() {
-    if (filter && !(projects.get(filter) && !projects.get(filter).archived_at) && projects.size) setFilter('');
+    if (filter && !activeProjects().some((p) => p.id === filter) && projects.size) setFilter('');
     const chip = (label, value, color) => {
       const b = el('button', 'chip');
       b.type = 'button';
@@ -866,7 +866,8 @@
     const opts = [new Option('No project', '')];
     for (const p of activeProjects()) opts.push(new Option(p.name, p.id));
     const cur = current && projects.get(current);
-    if (cur && cur.archived_at) opts.push(new Option(`${cur.name} (archived)`, cur.id));
+    if (cur && cur.deleted_at) opts.push(new Option(`${cur.name} (in Trash)`, cur.id));
+    else if (cur && cur.archived_at) opts.push(new Option(`${cur.name} (archived)`, cur.id));
     select.replaceChildren(...opts);
     select.value = cur ? cur.id : '';
   }
@@ -955,11 +956,13 @@
     $('projectSave').textContent = p ? 'Save' : 'Add project';
     $('projectEditCancel').hidden = !p;
     $('projectArchive').hidden = !p;
+    $('projectTrash').hidden = !p;
     $('projectArchiveHint').hidden = !p;
     if (p) $('projectName').focus();
   }
   function renderProjects() {
-    const row = (p, archived) => {
+    const row = (p, kind) => { // kind: 'active' | 'archived' | 'trash'
+      const archived = kind !== 'active';
       const b = el(archived ? 'div' : 'button', 'prow');
       const d = el('i', 'dot');
       d.dataset.color = p.color;
@@ -968,21 +971,34 @@
       const count = [...tasks.values()].filter((t) => t.project_id === p.id && !t.deleted_at && !t.done_at).length
         + [...notes.values()].filter((n) => n.project_id === p.id && !n.deleted_at).length;
       b.append(d, name, el('span', 'hint', count ? String(count) : ''));
-      if (archived) {
+      if (kind === 'archived') {
         const r = el('button', 'restore', 'Bring back');
         r.type = 'button';
         r.addEventListener('click', () => setArchived(p.id, false));
         b.append(r);
+      } else if (kind === 'trash') {
+        const r = el('button', 'restore', 'Restore');
+        r.type = 'button';
+        r.addEventListener('click', () => setTrashed(p.id, false));
+        const x = el('button', 'restore forever', 'Delete');
+        x.type = 'button';
+        x.setAttribute('aria-label', `Delete ${p.name} forever`);
+        x.addEventListener('click', () => deleteForever(p.id));
+        b.append(r, x);
       } else {
         b.type = 'button';
         b.addEventListener('click', () => editProject(p.id));
       }
       return b;
     };
-    $('projectList').replaceChildren(...activeProjects().map((p) => row(p, false)));
-    const archived = [...projects.values()].filter((p) => p.archived_at).sort((a, b) => a.name.localeCompare(b.name));
+    $('projectList').replaceChildren(...activeProjects().map((p) => row(p, 'active')));
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const archived = [...projects.values()].filter((p) => p.archived_at && !p.deleted_at).sort(byName);
     $('archivedHead').hidden = !archived.length;
-    $('archivedList').replaceChildren(...archived.map((p) => row(p, true)));
+    $('archivedList').replaceChildren(...archived.map((p) => row(p, 'archived')));
+    const trashed = [...projects.values()].filter((p) => p.deleted_at).sort(byName);
+    $('trashHead').hidden = !trashed.length;
+    $('trashList').replaceChildren(...trashed.map((p) => row(p, 'trash')));
   }
   function openProjects() {
     editProject(null);
@@ -1012,10 +1028,45 @@
     }
   }
 
+  async function setTrashed(id, trash) {
+    const p = projects.get(id);
+    if (!p) return;
+    if (!trash && !p.archived_at && nameTaken(p.name, id)) { toast(`There's already a project called "${p.name}". Rename one of them first.`); return; }
+    try {
+      mergeProject(check(await sb.from('projects')
+        .update({ deleted_at: trash ? new Date().toISOString() : null }).eq('id', id).select('*').single()));
+      if (trash && filter === id) setFilter('');
+      editProject(null);
+      renderProjects();
+      renderList();
+      if (trash) toast('Project moved to Trash. Its notes and tasks stay.', 'Undo', () => setTrashed(id, false), 6000);
+    } catch {
+      toast("Couldn't change the project.");
+    }
+  }
+
+  /** From the Trash only. The project row goes; its notes and tasks stay, without a project. */
+  async function deleteForever(id) {
+    const p = projects.get(id);
+    if (!p || !p.deleted_at) return;
+    if (!confirm(`Delete "${p.name}" forever? Its notes and tasks stay, without a project.`)) return;
+    try {
+      const { error } = await sb.from('projects').delete().eq('id', id);
+      if (error) throw error;
+      projects.delete(id);
+      for (const map of [notes, tasks]) for (const r of map.values()) if (r.project_id === id) r.project_id = null;
+      renderProjects();
+      renderList();
+    } catch {
+      toast("Couldn't delete the project.");
+    }
+  }
+
   $('projectName').addEventListener('input', () => R.applyTitleDir($('projectName'), $('projectName').value));
   $('projectColors').addEventListener('click', (e) => { const c = e.target.dataset && e.target.dataset.color; if (c) setProjectColor(c); });
   $('projectEditCancel').addEventListener('click', () => editProject(null));
   $('projectArchive').addEventListener('click', () => projectEdit.id && setArchived(projectEdit.id, true));
+  $('projectTrash').addEventListener('click', () => projectEdit.id && setTrashed(projectEdit.id, true));
   $('projectsClose').addEventListener('click', closeProjects);
   $('projectsSheet').addEventListener('click', (e) => { if (e.target === $('projectsSheet')) closeProjects(); });
 

@@ -1,5 +1,6 @@
 -- DriftNote: tasks ("Reminders" tab) and projects. Only adds things; safe to run more than once.
---   projects: a name and a color. Archiving (archived_at) hides a project; nothing is ever deleted.
+--   projects: a name and a color. Archive (archived_at) or Trash (deleted_at) hides a project. Deleting one
+--             for good (from the app's Trash) keeps its notes and tasks: they just lose the project.
 --   tasks:    a title, optional details, an optional due date (a plain date, no time), done, Trash.
 --   notes:    an optional project_id.
 
@@ -11,9 +12,11 @@ create table if not exists public.projects (
   color       text not null default 'blue'
               check (color in ('yellow', 'green', 'pink', 'purple', 'blue', 'gray', 'charcoal')),
   archived_at timestamptz,                      -- null = active; set = archived (hidden from the filter)
+  deleted_at  timestamptz,                      -- null = active; set = in Trash
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
+alter table public.projects add column if not exists deleted_at timestamptz;
 create index if not exists projects_user_idx on public.projects (user_id);
 
 -- ---------------------------------------------------------------- tasks
@@ -66,7 +69,8 @@ begin
   end if;
   new.user_id := old.user_id;
   new.created_at := old.created_at;
-  if (new.name, new.color, new.archived_at) is distinct from (old.name, old.color, old.archived_at) then
+  if (new.name, new.color, new.archived_at, new.deleted_at)
+     is distinct from (old.name, old.color, old.archived_at, old.deleted_at) then
     new.updated_at := now();
   else
     new.updated_at := old.updated_at;
@@ -152,6 +156,7 @@ alter table public.tasks enable row level security;
 drop policy if exists "projects_select_own" on public.projects;
 drop policy if exists "projects_insert_own" on public.projects;
 drop policy if exists "projects_update_own" on public.projects;
+drop policy if exists "projects_delete_own" on public.projects;
 create policy "projects_select_own" on public.projects
   for select to authenticated using (user_id = (select auth.uid()));
 create policy "projects_insert_own" on public.projects
@@ -159,7 +164,9 @@ create policy "projects_insert_own" on public.projects
 create policy "projects_update_own" on public.projects
   for update to authenticated
   using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
--- no delete policy: projects are archived, never deleted
+-- "Delete forever" from the Trash; notes and tasks keep their place (project_id becomes null)
+create policy "projects_delete_own" on public.projects
+  for delete to authenticated using (user_id = (select auth.uid()));
 
 drop policy if exists "tasks_select_own" on public.tasks;
 drop policy if exists "tasks_insert_own" on public.tasks;
@@ -177,7 +184,7 @@ create policy "tasks_delete_own" on public.tasks
 
 revoke all on public.projects from anon;
 revoke all on public.tasks from anon;
-grant select, insert, update on public.projects to authenticated;
+grant select, insert, update, delete on public.projects to authenticated;
 grant select, insert, update, delete on public.tasks to authenticated;
 grant select, insert, update, delete on public.projects to service_role;
 grant select, insert, update, delete on public.tasks to service_role;

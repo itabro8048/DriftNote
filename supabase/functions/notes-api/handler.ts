@@ -71,6 +71,7 @@ export interface ProjectRow {
   name: string;
   color: string;
   archived_at: string | null;
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
   [key: string]: unknown;
@@ -80,6 +81,7 @@ export interface ProjectPatch {
   name?: string;
   color?: string;
   archived_at?: string | null;
+  deleted_at?: string | null;
 }
 
 /** Storage for one table. Every method is scoped to the owner by the implementation. */
@@ -510,10 +512,10 @@ export function validateProject(input: unknown, mode: 'create' | 'update', now: 
   return out;
 }
 
-/** Active projects first, then by name. */
-export function sortProjects(rows: ProjectRow[], includeArchived: boolean, limit = DEFAULT_LIMIT): ProjectRow[] {
+/** Active projects first, then by name. Archived and Trash ones only when asked for. */
+export function sortProjects(rows: ProjectRow[], includeArchived: boolean, limit = DEFAULT_LIMIT, includeDeleted = false): ProjectRow[] {
   return rows
-    .filter((p) => includeArchived || !p.archived_at)
+    .filter((p) => (includeArchived || !p.archived_at) && (includeDeleted || !p.deleted_at))
     .sort((a, b) => (!!a.archived_at !== !!b.archived_at ? (a.archived_at ? 1 : -1) : a.name.localeCompare(b.name)))
     .slice(0, limit);
 }
@@ -525,14 +527,16 @@ export function publicProject(p: ProjectRow) {
     color: p.color,
     archived: !!p.archived_at,
     archived_at: p.archived_at,
+    in_trash: !!p.deleted_at,
+    deleted_at: p.deleted_at ?? null,
     created_at: p.created_at,
     updated_at: p.updated_at,
   };
 }
 
-/** The same rule as pickColor, for projects (archived ones don't count). */
+/** The same rule as pickColor, for projects (archived and Trash ones don't count). */
 function pickProjectColor(rows: ProjectRow[]): string {
-  const count = (c: string) => rows.filter((p) => !p.archived_at && p.color === c).length;
+  const count = (c: string) => rows.filter((p) => !p.archived_at && !p.deleted_at && p.color === c).length;
   return COLORS.reduce<string>((best, c) => (count(c) < count(best) ? c : best), COLORS[0]);
 }
 
@@ -554,15 +558,16 @@ function makeOps(store: NotesStore, tasks: TasksStore, projects: ProjectsStore, 
     if (!project) throw new ApiError(404, 'Project not found');
     return project;
   }
-  /** A project_id being saved must be one of the user's projects (archived ones are fine). */
+  /** A project_id being saved must be one of the user's projects (archived ones are fine, Trash ones are not). */
   async function checkProject(patch: { project_id?: string | null }) {
-    if (patch.project_id && !(await projects.get(patch.project_id))) {
-      throw new ApiError(400, 'Unknown project_id: list_projects shows the projects');
-    }
+    if (!patch.project_id) return;
+    const project = await projects.get(patch.project_id);
+    if (!project) throw new ApiError(400, 'Unknown project_id: list_projects shows the projects');
+    if (project.deleted_at) throw new ApiError(400, 'That project is in the Trash: restore_project brings it back');
   }
   async function checkNameFree(name: string, exceptId?: string) {
     const key = normalizeText(name.trim());
-    const clash = (await projects.listAll()).find((p) => p.id !== exceptId && !p.archived_at && normalizeText(p.name.trim()) === key);
+    const clash = (await projects.listAll()).find((p) => p.id !== exceptId && !p.archived_at && !p.deleted_at && normalizeText(p.name.trim()) === key);
     if (clash) throw new ApiError(400, `A project named "${clash.name}" already exists (id ${clash.id})`);
   }
   return {
@@ -603,8 +608,8 @@ function makeOps(store: NotesStore, tasks: TasksStore, projects: ProjectsStore, 
       return publicTask(row);
     },
     // ---- projects
-    async listProjects(includeArchived: boolean, limit?: number) {
-      const rows = sortProjects(await projects.listAll(), includeArchived, limit);
+    async listProjects(includeArchived: boolean, limit?: number, includeDeleted = false) {
+      const rows = sortProjects(await projects.listAll(), includeArchived, limit, includeDeleted);
       return { count: rows.length, projects: rows.map(publicProject) };
     },
     async getProject(id: string) {
@@ -620,13 +625,29 @@ function makeOps(store: NotesStore, tasks: TasksStore, projects: ProjectsStore, 
       const patch = validateProject(body, 'update', now());
       const project = await mustGetProject(id);
       // An active project's name must be free (checked on rename, and when un-archiving).
-      const willBeActive = patch.archived_at !== undefined ? !patch.archived_at : !project.archived_at;
+      const willBeActive = !project.deleted_at && (patch.archived_at !== undefined ? !patch.archived_at : !project.archived_at);
       const unarchiving = !!project.archived_at && patch.archived_at === null;
       if (willBeActive && (patch.name !== undefined || unarchiving)) {
         await checkNameFree(patch.name ?? project.name, project.id);
       }
       if (patch.archived_at !== undefined && !!patch.archived_at === !!project.archived_at) delete patch.archived_at;
       const row = Object.keys(patch).length ? await projects.update(project.id, patch) : project;
+      if (!row) throw new ApiError(404, 'Project not found');
+      return publicProject(row);
+    },
+    /** To the Trash. Its notes and tasks keep it, so restoring brings everything back. */
+    async trashProject(id: string) {
+      const project = await mustGetProject(id);
+      if (project.deleted_at) return publicProject(project);
+      const row = await projects.update(project.id, { deleted_at: now().toISOString() });
+      if (!row) throw new ApiError(404, 'Project not found');
+      return publicProject(row);
+    },
+    async restoreProject(id: string) {
+      const project = await mustGetProject(id);
+      if (!project.deleted_at) return publicProject(project);
+      if (!project.archived_at) await checkNameFree(project.name, project.id);
+      const row = await projects.update(project.id, { deleted_at: null });
       if (!row) throw new ApiError(404, 'Project not found');
       return publicProject(row);
     },
@@ -854,7 +875,7 @@ export const MCP_TOOLS = [
   {
     name: 'list_projects',
     title: 'List projects',
-    description: 'List the user\'s projects (name, color). Notes and tasks can belong to a project. Archived projects are hidden unless include_archived=true.',
+    description: 'List the user\'s projects (name, color). Notes and tasks can belong to a project. Archived projects are hidden unless include_archived=true; Trash ones are not listed.',
     inputSchema: {
       type: 'object',
       properties: { include_archived: { type: 'boolean' }, limit: listLimit },
@@ -874,7 +895,7 @@ export const MCP_TOOLS = [
     title: 'Rename, recolor or archive a project',
     description:
       'Change a project: name, color, or archived (true hides it from the filter, false brings it back). ' +
-      'Archiving never deletes anything: its notes and tasks keep it. Projects cannot be deleted.',
+      'Archiving never deletes anything: its notes and tasks keep it. To remove a project, use delete_project.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -885,6 +906,22 @@ export const MCP_TOOLS = [
       required: ['id'],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'delete_project',
+    title: 'Delete a project (to Trash)',
+    description:
+      'Move a project to the Trash. Its notes and tasks are not deleted and keep it, so restore_project brings everything back. ' +
+      'Confirm with the user first.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The project id (UUID).' } }, required: ['id'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'restore_project',
+    title: 'Restore a project from Trash',
+    description: 'Restore a project from the Trash by its id.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The project id (UUID).' } }, required: ['id'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
@@ -958,6 +995,10 @@ async function callTool(ops: ReturnType<typeof makeOps>, name: string, args: Rec
       return ops.createProject(rest);
     case 'update_project':
       return ops.updateProject(id as string, rest);
+    case 'delete_project':
+      return ops.trashProject(id as string);
+    case 'restore_project':
+      return ops.restoreProject(id as string);
     default:
       throw new ApiError(404, `Unknown tool: ${name}`);
   }
@@ -1121,12 +1162,13 @@ export function createHandler(opts: HandlerOptions): (req: Request) => Promise<R
 
       if (path === '/projects' || path.startsWith('/projects/')) {
         if (!(await authorized(req, null))) return errorResponse(401, 'Missing or wrong API key');
-        const parts = path.split('/').filter(Boolean); // ['projects', id?]
+        const parts = path.split('/').filter(Boolean); // ['projects', id?, 'restore'?]
         if (parts.length === 1) {
           if (method === 'GET') {
             const q = Object.fromEntries(url.searchParams);
             const includeArchived = given(q, 'include_archived') ? parseBool(q.include_archived, 'include_archived') : false;
-            return json(await ops.listProjects(includeArchived, given(q, 'limit') ? parseLimit(q.limit) : undefined));
+            const includeDeleted = given(q, 'include_deleted') ? parseBool(q.include_deleted, 'include_deleted') : false;
+            return json(await ops.listProjects(includeArchived, given(q, 'limit') ? parseLimit(q.limit) : undefined, includeDeleted));
           }
           if (method === 'POST') return json(await ops.createProject(await readJson(req)), 201);
           return empty(405, { Allow: 'GET, POST, OPTIONS' });
@@ -1134,7 +1176,12 @@ export function createHandler(opts: HandlerOptions): (req: Request) => Promise<R
         if (parts.length === 2) {
           if (method === 'GET') return json(await ops.getProject(parts[1]));
           if (method === 'PATCH') return json(await ops.updateProject(parts[1], await readJson(req)));
-          return empty(405, { Allow: 'GET, PATCH, OPTIONS' });
+          if (method === 'DELETE') return json(await ops.trashProject(parts[1]));
+          return empty(405, { Allow: 'GET, PATCH, DELETE, OPTIONS' });
+        }
+        if (parts.length === 3 && parts[2] === 'restore') {
+          if (method === 'POST') return json(await ops.restoreProject(parts[1]));
+          return empty(405, { Allow: 'POST, OPTIONS' });
         }
       }
 

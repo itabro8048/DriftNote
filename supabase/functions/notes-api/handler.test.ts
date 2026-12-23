@@ -160,7 +160,7 @@ test('MCP handshake, tools and errors', async () => {
 
   assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' })).body.result !== undefined, true);
   const tools = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
-  assert.equal(tools.body.result.tools.length, 15);
+  assert.equal(tools.body.result.tools.length, 17);
 
   const created = await rpc({
     jsonrpc: '2.0', id: 4, method: 'tools/call',
@@ -259,7 +259,33 @@ test('projects: create, unique active names, archive keeps notes and tasks, un-a
   assert.equal(again.status, 201);
   assert.equal((await call('PATCH', `/projects/${p.body.id}`, { archived: false })).status, 400);
   assert.equal((await call('PATCH', `/projects/${p.body.id}`, { name: 'Old garden', archived: false })).body.archived, false);
-  assert.equal((await call('DELETE', `/projects/${p.body.id}`)).status, 405); // never deleted
+});
+
+test('projects: Trash keeps notes and tasks, restore, name clash, no new links while in Trash', async () => {
+  const { call } = setup();
+  const p = await call('POST', '/projects', { name: 'Garden' });
+  const note = await call('POST', '/notes', { title: 'Seeds', project_id: p.body.id });
+  const task = await call('POST', '/tasks', { title: 'Plant', project_id: p.body.id });
+  const del = await call('DELETE', `/projects/${p.body.id}`);
+  assert.equal(del.status, 200);
+  assert.equal(del.body.in_trash, true);
+  assert.ok(del.body.deleted_at);
+  assert.equal((await call('DELETE', `/projects/${p.body.id}`)).body.deleted_at, del.body.deleted_at); // twice is fine
+  assert.equal((await call('GET', '/projects?include_archived=true')).body.count, 0);
+  assert.equal((await call('GET', '/projects?include_deleted=true')).body.count, 1);
+  assert.equal((await call('GET', `/notes/${note.body.id}`)).body.project_id, p.body.id); // kept
+  assert.equal((await call('GET', `/tasks/${task.body.id}`)).body.project_id, p.body.id); // kept
+  assert.equal((await call('POST', '/tasks', { title: 'x', project_id: p.body.id })).status, 400); // in Trash
+  // the name is free while it's in the Trash; restoring then clashes
+  const again = await call('POST', '/projects', { name: 'garden' });
+  assert.equal(again.status, 201);
+  assert.equal((await call('POST', `/projects/${p.body.id}/restore`)).status, 400);
+  await call('PATCH', `/projects/${again.body.id}`, { name: 'Yard' });
+  const back = await call('POST', `/projects/${p.body.id}/restore`);
+  assert.equal(back.status, 200);
+  assert.equal(back.body.in_trash, false);
+  assert.equal((await call('GET', '/projects')).body.count, 2);
+  assert.equal((await call('GET', `/projects/${p.body.id}/restore`)).status, 405);
 });
 
 test('tasks: create, plain due dates, done, filters, sort, trash and restore', async () => {
@@ -342,6 +368,9 @@ test('MCP: task and project tools', async () => {
   assert.equal((await tool('list_projects', {})).structuredContent.count, 0);
   assert.equal((await tool('list_projects', { include_archived: true })).structuredContent.count, 1);
   assert.equal((await tool('create_task', { title: '' })).isError, true);
+  assert.equal((await tool('delete_project', { id: proj.structuredContent.id })).structuredContent.in_trash, true);
+  assert.equal((await tool('list_projects', { include_archived: true })).structuredContent.count, 0);
+  assert.equal((await tool('restore_project', { id: proj.structuredContent.id })).structuredContent.in_trash, false);
   // like list_notes, include_deleted is ignored by the tool (only the backup uses it, over REST)
   await tool('delete_task', { id: t.structuredContent.id });
   assert.equal((await tool('list_tasks', { include_deleted: true, status: 'all' })).structuredContent.count, 0);
@@ -359,5 +388,5 @@ test('OpenAPI lists the new operations and keeps descriptions under 300 characte
   }
   for (const name of ['listNotes', 'createNote', 'getNote', 'updateNote', 'deleteNote', 'restoreNote',
     'listTasks', 'createTask', 'getTask', 'updateTask', 'deleteTask', 'restoreTask',
-    'listProjects', 'createProject', 'getProject', 'updateProject']) assert.ok(ops.includes(name), name);
+    'listProjects', 'createProject', 'getProject', 'updateProject', 'deleteProject', 'restoreProject']) assert.ok(ops.includes(name), name);
 });

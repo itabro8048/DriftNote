@@ -59,5 +59,5 @@ export function memoryTasksStore(): TasksStore & { rows: import('./handler.ts').
 }
 
 export function memoryProjectsStore(): ProjectsStore & { rows: import('./handler.ts').ProjectRow[] } {
-  return memoryTable({ name: '', color: 'blue', archived_at: null }, ['name', 'color', 'archived_at']);
+  return memoryTable({ name: '', color: 'blue', archived_at: null, deleted_at: null }, ['name', 'color', 'archived_at', 'deleted_at']);
 }
