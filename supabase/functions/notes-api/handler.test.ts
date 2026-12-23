@@ -1,7 +1,7 @@
 // Run with: npm test   (Node 24 runs TypeScript directly)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHandler, isPlainDate, MCP_TOOLS, normalizeText, routePath, safeEqual } from './handler.ts';
+import { createHandler, isPlainDate, parseDateTime, MCP_TOOLS, normalizeText, routePath, safeEqual } from './handler.ts';
 import { memoryProjectsStore, memoryStore, memoryTasksStore } from './memory-store.ts';
 
 const KEY = 'k'.repeat(64);
@@ -389,4 +389,33 @@ test('OpenAPI lists the new operations and keeps descriptions under 300 characte
   for (const name of ['listNotes', 'createNote', 'getNote', 'updateNote', 'deleteNote', 'restoreNote',
     'listTasks', 'createTask', 'getTask', 'updateTask', 'deleteTask', 'restoreTask',
     'listProjects', 'createProject', 'getProject', 'updateProject', 'deleteProject', 'restoreProject']) assert.ok(ops.includes(name), name);
+});
+
+test('tasks: remind_at needs a time with an offset, is stored in UTC, and can be cleared', async () => {
+  const { call } = setup();
+  for (const bad of ['2026-12-24', '2026-12-24T09:00', '2026-02-30T09:00:00+02:00', '2026-12-24T25:00:00Z', 'tomorrow', 5]) {
+    const r = await call('POST', '/tasks', { title: 'x', remind_at: bad });
+    assert.equal(r.status, 400, String(bad));
+  }
+  // 09:00 Israel on the day summer time starts (+03:00 from 02:00 that night) is 06:00 UTC
+  const t = await call('POST', '/tasks', { title: 'Call mum', remind_at: '2026-03-27T09:00:00+03:00' });
+  assert.equal(t.status, 201);
+  assert.equal(t.body.remind_at, '2026-03-27T06:00:00.000Z');
+  // the day before, still winter time (+02:00)
+  const w = await call('PATCH', `/tasks/${t.body.id}`, { remind_at: '2026-03-26T09:00:00+02:00' });
+  assert.equal(w.body.remind_at, '2026-03-26T07:00:00.000Z');
+  assert.equal((await call('PATCH', `/tasks/${t.body.id}`, { remind_at: '' })).body.remind_at, null);
+  assert.equal(parseDateTime('2026-12-24T09:00:00.5Z', 'x'), '2026-12-24T09:00:00.500Z');
+});
+
+test('MCP: create_task and update_task take remind_at; no type arrays for Gemini', async () => {
+  const { call } = setup();
+  const tools = (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools;
+  for (const name of ['create_task', 'update_task']) {
+    const tool = tools.find((x: { name: string }) => x.name === name);
+    assert.equal(tool.inputSchema.properties.remind_at.type, 'string', name);
+  }
+  const r = await call('POST', '/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'create_task', arguments: { title: 'Pay rent', remind_at: '2026-12-24T09:00:00+02:00' } } });
+  assert.equal(r.body.result.structuredContent.remind_at, '2026-12-24T07:00:00.000Z');
 });

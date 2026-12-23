@@ -173,6 +173,21 @@
         <button type="button" data-due="none">No date</button>
       </div>
       <input id="taskDate" class="field" type="date" aria-label="Due date">
+      <h3>Reminder</h3>
+      <div id="snoozeBar" class="choices snooze" hidden>
+        <span>Snooze</span>
+        <button type="button" data-snooze="m10">10 min</button>
+        <button type="button" data-snooze="h1">1 hour</button>
+        <button type="button" data-snooze="morning">Tomorrow morning</button>
+      </div>
+      <div id="remindChoices" class="choices">
+        <button type="button" data-remind="off">Off</button>
+        <button type="button" data-remind="hour">In 1 hour</button>
+        <button type="button" data-remind="evening">This evening</button>
+        <button type="button" data-remind="morning">Tomorrow 9:00</button>
+      </div>
+      <input id="taskRemind" class="field" type="datetime-local" aria-label="Reminder time">
+      <p id="remindHint" class="muted small" hidden></p>
       <h3>Project</h3>
       <select id="taskProject" class="field"></select>
       <button type="button" id="taskDelete" class="secondary danger" hidden>Delete task</button>

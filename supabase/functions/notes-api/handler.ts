@@ -51,6 +51,8 @@ export interface TaskRow {
   due_date: string | null;
   done_at: string | null;
   deleted_at: string | null;
+  /** When to send a reminder (UTC). */
+  remind_at?: string | null;
   created_at: string;
   updated_at: string;
   [key: string]: unknown;
@@ -63,6 +65,7 @@ export interface TaskPatch {
   due_date?: string | null;
   done_at?: string | null;
   deleted_at?: string | null;
+  remind_at?: string | null;
 }
 
 export interface ProjectRow {
@@ -208,6 +211,18 @@ export function isPlainDate(value: unknown): value is string {
 function parseDate(value: unknown, name: string): string {
   if (!isPlainDate(value)) throw new ApiError(400, `${name} must be a date like 2026-12-31`);
   return value;
+}
+
+const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,6})?)?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/;
+
+/** A moment in time with its offset ("2026-12-24T09:00:00+02:00" or "...Z"), returned in UTC. */
+export function parseDateTime(value: unknown, name: string): string {
+  const m = typeof value === 'string' ? DATE_TIME.exec(value) : null;
+  const ms = m && isPlainDate(m[1]) ? Date.parse(value as string) : NaN;
+  if (!Number.isFinite(ms)) {
+    throw new ApiError(400, `${name} must be a date and time with the user's UTC offset, like 2026-12-24T09:00:00+02:00`);
+  }
+  return new Date(ms).toISOString();
 }
 
 function parseLimit(value: unknown): number {
@@ -393,7 +408,7 @@ export function publicNote(n: NoteRow) {
 /** Validates task fields. `done` becomes done_at (now, or null). */
 export function validateTask(input: unknown, mode: 'create' | 'update', now: Date): TaskPatch {
   const src = objectBody(input);
-  rejectUnknown(src, ['title', 'details', 'project_id', 'due_date', 'done']);
+  rejectUnknown(src, ['title', 'details', 'project_id', 'due_date', 'done', 'remind_at']);
   const out: TaskPatch = {};
   if (src.title !== undefined) {
     out.title = parseText(src.title, 'title', TITLE_MAX);
@@ -403,10 +418,13 @@ export function validateTask(input: unknown, mode: 'create' | 'update', now: Dat
   if (src.project_id !== undefined) out.project_id = parseProjectId(src.project_id);
   if (src.due_date !== undefined) out.due_date = src.due_date === null || src.due_date === '' ? null : parseDate(src.due_date, 'due_date');
   if (src.done !== undefined) out.done_at = parseBool(src.done, 'done') ? now.toISOString() : null;
+  if (src.remind_at !== undefined) {
+    out.remind_at = src.remind_at === null || src.remind_at === '' ? null : parseDateTime(src.remind_at, 'remind_at');
+  }
   if (mode === 'create') {
     if (out.title === undefined) throw new ApiError(400, 'A new task needs a title');
   } else if (Object.keys(out).length === 0) {
-    throw new ApiError(400, 'Nothing to update: send title, details, project_id, due_date or done');
+    throw new ApiError(400, 'Nothing to update: send title, details, project_id, due_date, done or remind_at');
   }
   return out;
 }
@@ -485,6 +503,7 @@ export function publicTask(t: TaskRow) {
     due_date: t.due_date ?? null,
     done: !!t.done_at,
     done_at: t.done_at ?? null,
+    remind_at: t.remind_at ?? null,
     in_trash: !!t.deleted_at,
     deleted_at: t.deleted_at,
     created_at: t.created_at,
@@ -733,6 +752,12 @@ const taskProps = {
   },
   project_id: { type: 'string', description: 'Optional project UUID from list_projects; "" = no project.' },
   done: { type: 'boolean', description: 'true = mark done, false = open again.' },
+  remind_at: {
+    type: 'string',
+    description:
+      'Optional reminder: a phone notification at this date and time, with the user\'s UTC offset ' +
+      '(e.g. 2026-12-24T09:00:00+02:00). It repeats every 5 minutes (up to 12 times) until the task is done. "" = no reminder.',
+  },
 };
 
 const projectProps = {
@@ -840,7 +865,7 @@ export const MCP_TOOLS = [
     description: 'Create a task in the Reminders list. Needs a title. due_date and project_id are optional.',
     inputSchema: {
       type: 'object',
-      properties: { title: taskProps.title, details: taskProps.details, due_date: taskProps.due_date, project_id: taskProps.project_id },
+      properties: { title: taskProps.title, details: taskProps.details, due_date: taskProps.due_date, project_id: taskProps.project_id, remind_at: taskProps.remind_at },
       required: ['title'],
       additionalProperties: false,
     },
@@ -1027,6 +1052,7 @@ async function handleRpc(ops: ReturnType<typeof makeOps>, msg: JsonRpcMessage): 
           'Notes may be in Hebrew or English. Deleting moves a note to the Trash; ask before deleting. ' +
           'It also has tasks (the Reminders list: a title, an optional due date, done or open) and projects ' +
           '(a name and a color) that notes and tasks can belong to. Due dates are plain dates (YYYY-MM-DD). ' +
+          'A task can have a reminder (remind_at, a time with the user\'s UTC offset): a notification on their phone. ' +
           'In note text, lines starting with "☐ " / "☑ " are checklist items (open / ticked).',
       });
     }

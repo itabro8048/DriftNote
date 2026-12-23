@@ -27,6 +27,12 @@ const store: PushStore = {
     if (error) throw new Error(error.message);
     return data ?? [];
   },
+  async claimDueReminders() {
+    const { data, error } = await db.rpc('claim_due_reminders');
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r: { id: string; user_id: string; title: string; remind_count: number; late: boolean }) =>
+      ({ id: r.id, user_id: r.user_id, title: r.title, remind_count: r.remind_count, late: r.late }));
+  },
   async subscriptionsFor(userIds) {
     const { data, error } = await db.from('push_subscriptions')
       .select('id, user_id, endpoint, p256dh, auth').in('user_id', userIds);

@@ -310,6 +310,7 @@ export function buildOpenApi(baseUrl: string) {
             due_date: { type: ['string', 'null'], format: 'date', description: 'A plain date, no time.' },
             done: { type: 'boolean' },
             done_at: { type: ['string', 'null'], format: 'date-time' },
+            remind_at: { type: ['string', 'null'], format: 'date-time', description: 'Reminder time (UTC), or null.' },
             in_trash: { type: 'boolean' },
             deleted_at: { type: ['string', 'null'], format: 'date-time' },
             created_at: { type: 'string', format: 'date-time' },
@@ -325,6 +326,10 @@ export function buildOpenApi(baseUrl: string) {
             due_date: { type: 'string', description: 'YYYY-MM-DD; "" = no date.' },
             project_id: { type: 'string', description: 'Project UUID; "" = no project.' },
             done: { type: 'boolean', description: 'true = done, false = open.' },
+            remind_at: {
+              type: 'string',
+              description: 'Phone reminder at this date and time, with the user\'s UTC offset (2026-12-24T09:00:00+02:00). Repeats every 5 min (max 12) until done. "" = none.',
+            },
           },
           additionalProperties: false,
         },

@@ -327,8 +327,13 @@
     const title = el('div', 'tt', t.title);
     row.dir = R.lineDir(t.title) || 'ltr'; // a Hebrew task flips the whole row: circle on the right
     const meta = el('div', 'tmeta');
-    if (t.due_date && !(t.due_date === today && !t.done_at)) {
+    const remindSameDay = t.remind_at && !t.done_at && T.localDate(new Date(t.remind_at)) === t.due_date;
+    if (t.due_date && !(t.due_date === today && !t.done_at) && !remindSameDay) {
       meta.append(el('span', !t.done_at && t.due_date < today ? 'late' : '', T.dueLabel(t.due_date, today)));
+    }
+    if (t.remind_at && !t.done_at) {
+      const due = new Date(t.remind_at) <= new Date();
+      meta.append(el('span', 'remind' + (due ? ' due' : ''), '⏰ ' + T.reminderLabel(t.remind_at)));
     }
     if (!filter) { const tag = projectTag(t.project_id); if (tag) meta.append(tag); }
     main.append(title, meta);
@@ -393,6 +398,28 @@
     return b;
   }
 
+  // ============================================================ opening a task from a reminder
+  // A reminder notification opens ./?task=<id> (or, if the app is already open, the service worker
+  // sends it a message). The task opens once the tasks have loaded, with Snooze on top.
+  let pendingTask = new URLSearchParams(location.search).get('task');
+  if (pendingTask) history.replaceState(null, '', location.pathname);
+  function openPendingTask() {
+    if (!pendingTask || !tasks.has(pendingTask)) return;
+    const id = pendingTask;
+    pendingTask = null;
+    if (!$('editor').hidden) return; // writing a note: don't pull it away
+    $('projectsSheet').hidden = true;
+    openTask(id);
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'open-task' && typeof e.data.id === 'string') {
+        pendingTask = e.data.id;
+        openPendingTask();
+      }
+    });
+  }
+
   // ============================================================ data loading + realtime
   async function reload() {
     if (!user) return;
@@ -405,6 +432,7 @@
       renderList();
       if (!$('editor').hidden) fillProjectSelect($('noteProject'), editor.project);
       if (editor.id) editorApplyRemote();
+      openPendingTask();
     } catch (e) {
       console.warn('reload failed', e.message);
     }
@@ -590,7 +618,7 @@
           return { text: 'Notifications are blocked. Turn them on in Settings → Notifications → DriftNote.' };
         }
         const sub = Notification.permission === 'granted' && await subscription(false).catch(() => null);
-        if (sub) return { text: 'Notifications are on for this device.', canTest: true };
+        if (sub) return { text: 'Notifications are on for this device. Silent mode and Focus can hide or mute them.', canTest: true };
         return { text: 'Notifications are off for this device.', canAllow: true };
       },
     };
@@ -936,7 +964,7 @@
   }
 
   // ============================================================ task sheet
-  const task = { id: null, due: null };
+  const task = { id: null, due: null, remind: null, remindKey: null };
   const DUE = { today: () => T.localDate(), tomorrow: () => T.addDays(T.localDate(), 1), week: () => T.addDays(T.localDate(), 7), none: () => null };
 
   function setDue(due) {
@@ -944,6 +972,43 @@
     $('taskDate').value = task.due || '';
     document.querySelectorAll('#dueChoices button').forEach((b) => b.setAttribute('aria-pressed', String(DUE[b.dataset.due]() === task.due)));
   }
+  // ---- reminder
+  function setRemind(iso, key) {
+    task.remind = iso || null;
+    task.remindKey = key || (iso ? null : 'off');
+    $('taskRemind').value = T.toLocalInput(task.remind);
+    const choices = T.reminderChoices();
+    document.querySelectorAll('#remindChoices button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.remind === task.remindKey));
+      if (b.dataset.remind === 'evening') b.hidden = !choices.evening && task.remindKey !== 'evening';
+    });
+    updateRemindHint();
+  }
+  function updateRemindHint() {
+    const hint = $('remindHint');
+    if (!task.remind) { hint.hidden = true; return; }
+    const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    hint.textContent = perm === 'granted'
+      ? `Reminds you ${T.reminderLabel(task.remind)}, then every 5 minutes (up to 12 times) until it's done. Silent mode and Focus can hide or mute it.`
+      : 'Notifications are off on this device: turn them on in Account (top right) to get this reminder.';
+    hint.hidden = false;
+  }
+  /** Snooze shows once a reminder has gone off and the task isn't done. */
+  function showSnooze(t) {
+    $('snoozeBar').hidden = !(t && t.remind_at && !t.done_at && new Date(t.remind_at) <= new Date());
+  }
+  async function snooze(key) {
+    const id = task.id;
+    const t = id && tasks.get(id);
+    if (!t) return;
+    const when = T.snoozeChoices()[key];
+    if (await saveTask(id, { remind_at: when })) {
+      closeTask();
+      renderList();
+      toast(`Snoozed until ${T.reminderLabel(when)}.`);
+    }
+  }
+
   function updateTaskSave() { $('taskSave').disabled = !$('taskTitle').value.trim(); }
 
   function openTask(id) {
@@ -954,6 +1019,8 @@
     R.applyTitleDir($('taskTitle'), $('taskTitle').value);
     $('taskDetails').value = t ? t.details : '';
     setDue(t ? t.due_date : T.localDate());
+    setRemind(t ? t.remind_at : null);
+    showSnooze(t);
     fillProjectSelect($('taskProject'), t ? t.project_id : (filter || null));
     $('taskDelete').hidden = !t;
     updateTaskSave();
@@ -966,12 +1033,19 @@
   $('taskDate').addEventListener('change', () => setDue($('taskDate').value));
   $('dueChoices').addEventListener('click', (e) => { const k = e.target.dataset && e.target.dataset.due; if (k) setDue(DUE[k]()); });
   $('taskCancel').addEventListener('click', closeTask);
+  $('remindChoices').addEventListener('click', (e) => {
+    const k = e.target.dataset && e.target.dataset.remind;
+    if (!k) return;
+    setRemind(k === 'off' ? null : T.reminderChoices()[k], k);
+  });
+  $('taskRemind').addEventListener('change', () => setRemind(T.fromLocalInput($('taskRemind').value)));
+  $('snoozeBar').addEventListener('click', (e) => { const k = e.target.dataset && e.target.dataset.snooze; if (k) snooze(k); });
 
   $('taskForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('taskTitle').value.trim();
     if (!title) return;
-    const fields = { title, details: $('taskDetails').value, due_date: task.due, project_id: $('taskProject').value || null };
+    const fields = { title, details: $('taskDetails').value, due_date: task.due, project_id: $('taskProject').value || null, remind_at: task.remind };
     $('taskSave').disabled = true;
     try {
       if (task.id) {

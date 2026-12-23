@@ -1,6 +1,6 @@
 // push-send: called every minute by pg_cron (via public.push_cron_tick) when a notification is due.
-// Rejects any call without the cron secret. Sends each due test notification to the user's devices
-// and removes push addresses the push service says no longer exist.
+// Rejects any call without the cron secret. Sends each due test notification and task reminder to the
+// user's devices and removes push addresses the push service says no longer exist.
 
 export interface Subscription {
   id: string;
@@ -13,11 +13,31 @@ export interface Subscription {
 export interface PushStore {
   /** Marks due, unsent tests as sent and returns them. One statement, so overlapping runs never send twice. */
   claimDueTests(): Promise<{ id: string; user_id: string }[]>;
+  /** Marks due task reminders as sent (public.claim_due_reminders) and returns them. Never sends one twice. */
+  claimDueReminders(): Promise<DueReminder[]>;
   subscriptionsFor(userIds: string[]): Promise<Subscription[]>;
   deleteSubscription(id: string): Promise<void>;
   markUsed(ids: string[]): Promise<void>;
   /** Deletes old sent tests. */
   cleanup(): Promise<void>;
+}
+
+export interface DueReminder {
+  id: string;
+  user_id: string;
+  title: string;
+  /** Alerts sent for this reminder, this one included (1..12). */
+  remind_count: number;
+  /** Sent after downtime, more than an hour after the reminder time: the only alert. */
+  late: boolean;
+}
+
+export const MAX_ALERTS = 12;
+
+/** The notification for a task reminder. Tapping it opens the task in the app. */
+export function reminderPayload(r: DueReminder): Payload {
+  const body = r.late ? 'Missed reminder' : r.remind_count <= 1 ? 'Reminder' : `Reminder (${r.remind_count} of ${MAX_ALERTS})`;
+  return { title: r.title, body, url: `./?task=${r.id}`, tag: `driftnote-task-${r.id}` };
 }
 
 export interface Payload {
@@ -61,18 +81,23 @@ export function createPushHandler(opts: { store: PushStore; send: Sender; cronSe
     const given = req.headers.get('x-cron-secret') || '';
     if (!cronSecret || !given || !(await safeEqual(given, cronSecret))) return json({ error: 'Unauthorized' }, 401);
 
-    const due = await store.claimDueTests();
+    const tests = await store.claimDueTests();
+    const reminders = await store.claimDueReminders();
+    const messages: { user_id: string; payload: Payload }[] = [
+      ...tests.map((t) => ({ user_id: t.user_id, payload: TEST_PAYLOAD })),
+      ...reminders.map((r) => ({ user_id: r.user_id, payload: reminderPayload(r) })),
+    ];
     let sent = 0;
     let failed = 0;
     let removed = 0;
-    if (due.length) {
-      const subs = await store.subscriptionsFor([...new Set(due.map((t) => t.user_id))]);
+    if (messages.length) {
+      let subs = await store.subscriptionsFor([...new Set(messages.map((m) => m.user_id))]);
       const used: string[] = [];
-      for (const t of due) {
-        for (const sub of subs.filter((s) => s.user_id === t.user_id)) {
+      for (const m of messages) {
+        for (const sub of subs.filter((s) => s.user_id === m.user_id)) {
           let res: { ok: true } | { ok: false; status: number };
           try {
-            res = await send(sub, TEST_PAYLOAD);
+            res = await send(sub, m.payload);
           } catch {
             res = { ok: false, status: 0 };
           }
@@ -82,6 +107,7 @@ export function createPushHandler(opts: { store: PushStore; send: Sender; cronSe
           } else if (isExpired(res.status)) {
             removed++;
             await store.deleteSubscription(sub.id);
+            subs = subs.filter((s) => s.id !== sub.id);
           } else {
             failed++;
           }
@@ -90,6 +116,6 @@ export function createPushHandler(opts: { store: PushStore; send: Sender; cronSe
       if (used.length) await store.markUsed([...new Set(used)]);
     }
     await store.cleanup();
-    return json({ due: due.length, sent, failed, removed });
+    return json({ due: tests.length, reminders: reminders.length, sent, failed, removed });
   };
 }

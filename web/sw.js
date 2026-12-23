@@ -1,6 +1,6 @@
 // DriftNote service worker: network-first for the app's own files, with a cache fallback so it starts offline.
 // Never caches Supabase (API, auth, realtime): only same-origin GET requests are handled.
-const CACHE = 'driftnote-shell-v9';
+const CACHE = 'driftnote-shell-v10';
 const SHELL = [
   './',
   'index.html',
@@ -38,6 +38,7 @@ self.addEventListener('push', (event) => {
     body: msg.body || '',
     icon: 'icons/icon-192.png',
     tag: msg.tag || undefined,
+    renotify: !!msg.tag, // a repeat of the same reminder alerts again
     data: { url: msg.url || './' },
   }));
 });
@@ -47,8 +48,13 @@ self.addEventListener('notificationclick', (event) => {
   const url = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const task = new URL(url).searchParams.get('task');
     for (const w of wins) {
-      if (w.url.startsWith(self.registration.scope)) { await w.focus(); return; }
+      if (w.url.startsWith(self.registration.scope)) {
+        await w.focus();
+        if (task) w.postMessage({ type: 'open-task', id: task });
+        return;
+      }
     }
     await self.clients.openWindow(url);
   })());
