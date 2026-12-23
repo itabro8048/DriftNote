@@ -125,20 +125,98 @@
     return normalize(row.content_html != null && row.content_html !== '' ? row.content_html : fromText(row.content || ''));
   }
 
-  /**
-   * Puts each list item's bullet or number on the side its text starts from (right for Hebrew).
-   * Display only: sanitize() drops `dir`, so it is never saved. An item with no letters yet
-   * follows the item before it.
-   */
-  function applyListDirs(el) {
-    let prev = null;
-    for (const li of el.querySelectorAll('li')) {
-      const own = Array.from(li.childNodes).filter((n) => !/^(UL|OL)$/.test(n.nodeName)).map((n) => n.textContent).join('');
-      const letter = own.match(/\p{L}/u);
-      const dir = letter ? (/[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(letter[0]) ? 'rtl' : 'ltr') : prev || 'ltr';
-      if (li.getAttribute('dir') !== dir) li.setAttribute('dir', dir);
-      prev = dir;
+  // ---------- line direction ----------
+  // Rule: a line goes right-to-left when it has Hebrew (or Arabic) words and at least as many of them
+  // as other words, so "Dropbox: לבדוק את הקבצים" is right-to-left and "דני said he will come" is not.
+  // Links and emails don't count. A line with no words left (numbers, emoji, signs, a link) follows
+  // the line before it; leading ones follow the first line that has words.
+  const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+  const LINKISH = /(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+/gi;
+
+  /** 'rtl', 'ltr', or null when the text has no words to go by. */
+  function lineDir(text) {
+    let rtl = 0;
+    let ltr = 0;
+    for (const w of String(text || '').replace(LINKISH, ' ').split(/\s+/)) {
+      if (RTL_LETTER.test(w)) rtl++;
+      else if (/\p{L}/u.test(w)) ltr++;
     }
+    if (rtl && rtl >= ltr) return 'rtl';
+    return ltr ? 'ltr' : null;
+  }
+
+  /** Directions for a sequence of lines: lines without words follow their neighbours. */
+  function resolveDirs(texts) {
+    const dirs = texts.map(lineDir);
+    const first = dirs.find(Boolean) || 'ltr';
+    let prev = first;
+    return dirs.map((d) => (prev = d || prev));
+  }
+
+  const isBlock = (n) => n.nodeType === 1 && BLOCKS.has(n.nodeName);
+  const ownText = (el) => Array.from(el.childNodes).filter((n) => !isBlock(n)).map((n) => n.textContent).join('');
+
+  /**
+   * Sets `dir` on the body and on each of its lines (div, p, list item) by the rule above,
+   * so bullets, numbers and text sit on the right for Hebrew. Display only: sanitize() drops
+   * `dir`, so it is never saved. Text right inside the body (often the first typed line) sets
+   * the body's own direction.
+   */
+  function applyDirs(root) {
+    const els = [root, ...root.querySelectorAll('div,p,li,ul,ol')];
+    const dirs = resolveDirs(els.map(ownText));
+    els.forEach((el, i) => { if (el.getAttribute('dir') !== dirs[i]) el.setAttribute('dir', dirs[i]); });
+  }
+
+  /** Title direction by the same rule; 'auto' when the title has no words. */
+  function applyTitleDir(el, text) {
+    const dir = lineDir(text) || 'auto';
+    if (el.getAttribute('dir') !== dir) el.setAttribute('dir', dir);
+  }
+
+  /**
+   * Keeps a + or − that starts a number attached to it ("+972-50-…", "-5") in right-to-left lines.
+   * For read-only views (the notes list), not the editor.
+   */
+  function isolateSignedNumbers(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const re = /(^|[\s([{"'״׳:])([+\-\u2212]\d[\d\-\u2212/.:,]*)/g;
+    for (const t of nodes) {
+      const s = t.nodeValue;
+      if (!re.test(s)) continue;
+      re.lastIndex = 0;
+      const frag = document.createDocumentFragment();
+      let at = 0;
+      for (const m of s.matchAll(re)) {
+        const start = m.index + m[1].length;
+        frag.append(s.slice(at, start));
+        const span = document.createElement('span');
+        span.dir = 'ltr';
+        span.style.unicodeBidi = 'isolate';
+        span.textContent = m[2];
+        frag.append(span);
+        at = start + m[2].length;
+      }
+      frag.append(s.slice(at));
+      t.replaceWith(frag);
+    }
+  }
+
+  // ---------- search ----------
+  /**
+   * Search form of a text: lowercase, without nikud or accents, with Hebrew ־ ״ ׳ (and curly
+   * quotes, dashes) as the plain - " ' you type, so either spelling finds the other.
+   */
+  function searchKey(s) {
+    return String(s || '')
+      .normalize('NFKD')
+      .replace(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0300-\u036F]/g, '')
+      .replace(/[\u05BE\u2010-\u2015\u2212]/g, '-')
+      .replace(/[\u05F4\u201C\u201D\u201E]/g, '"')
+      .replace(/[\u05F3\u2018\u2019\u201A]/g, "'")
+      .toLocaleLowerCase();
   }
 
   /** Paste as safe formatted text. */
@@ -163,9 +241,28 @@
       // also undo lists and alignment on the current block
       if (document.queryCommandState('insertUnorderedList')) document.execCommand('insertUnorderedList');
       if (document.queryCommandState('insertOrderedList')) document.execCommand('insertOrderedList');
+      clearAlignment();
       return;
     }
     document.execCommand(COMMANDS[name]);
+  }
+
+  /** Removes manual alignment from the lines the selection touches (removeFormat leaves it). */
+  function clearAlignment() {
+    const sel = document.getSelection();
+    if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const start = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const host = start && start.closest('[contenteditable="true"]');
+    if (!host) return;
+    const lines = new Set();
+    for (let n = start; n && n !== host; n = n.parentElement) lines.add(n);
+    for (const el of host.querySelectorAll('[style]')) if (range.intersectsNode(el)) lines.add(el);
+    for (const el of lines) {
+      if (!el.style || !el.style.textAlign) continue;
+      el.style.textAlign = '';
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    }
   }
 
   function isActive(name) {
@@ -317,7 +414,8 @@
   }
 
   root.DriftRich = {
-    sanitize, normalize, toText, fromText, bodyHtml, handlePaste, exec, isActive, handleShortcut, isEmpty, applyListDirs,
+    sanitize, normalize, toText, fromText, bodyHtml, handlePaste, exec, isActive, handleShortcut, isEmpty,
+    lineDir, resolveDirs, applyDirs, applyTitleDir, isolateSignedNumbers, searchKey,
     mountToolbar, placeCaretAtEnd,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

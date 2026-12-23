@@ -7,7 +7,7 @@
   let state = { user: null, status: 'starting', notes: [] };
   let showTrash = false;
 
-  const normalize = (s) => s.normalize('NFKD').replace(/[֑-ׇ̀-ͯ]/g, '').toLocaleLowerCase();
+  const normalize = R.searchKey;
 
   function when(iso) {
     const d = new Date(iso);
@@ -72,14 +72,13 @@
     if (n.title) {
       const t = document.createElement('div');
       t.className = 't';
-      t.dir = 'auto';
       t.textContent = n.title;
+      R.applyTitleDir(t, n.title);
       open.append(t);
     }
     const b = document.createElement('div');
     b.className = 'b';
-    b.dir = 'auto';
-    if (n.content.trim()) { b.innerHTML = R.bodyHtml(n); R.applyListDirs(b); } // sanitized: only b/i/u/s, lists, blocks
+    if (n.content.trim()) { b.innerHTML = R.bodyHtml(n); R.applyDirs(b); R.isolateSignedNumbers(b); } // sanitized: only b/i/u/s, lists, blocks
     else if (!n.title) { b.textContent = 'Empty note'; b.classList.add('placeholder'); }
     open.append(b);
     li.append(open);

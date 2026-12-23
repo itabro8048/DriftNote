@@ -67,9 +67,7 @@
   let retryDelay = 2000;
 
   // ============================================================ helpers
-  function normalize(s) {
-    return s.normalize('NFKD').replace(/[֑-ׇ̀-ͯ]/g, '').toLocaleLowerCase();
-  }
+  const normalize = R.searchKey;
   function check(res) {
     if (res.error) throw new Error(res.error.message);
     return res.data;
@@ -141,16 +139,16 @@
     if (n.title) {
       const t = document.createElement('div');
       t.className = 't';
-      t.dir = 'auto';
       t.textContent = n.title;
+      R.applyTitleDir(t, n.title);
       inner.append(t);
     }
     if (n.content.trim()) {
       const c = document.createElement('div');
       c.className = 'c';
-      c.dir = 'auto';
       c.innerHTML = R.bodyHtml(n); // sanitized: only b/i/u/s, lists and blocks
-      R.applyListDirs(c);
+      R.applyDirs(c);
+      R.isolateSignedNumbers(c);
       inner.append(c);
     }
     b.append(inner);
@@ -273,7 +271,7 @@
   const FIELDS = {
     title: {
       read: () => titleEl.value,
-      write: (v) => { titleEl.value = v; },
+      write: (v) => { titleEl.value = v; R.applyTitleDir(titleEl, v); },
       incoming: (row) => row.title,
       patch: (v) => ({ title: v }),
     },
@@ -298,7 +296,7 @@
     retryTimer: null,
   };
 
-  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); R.applyListDirs(bodyEl); }
+  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); R.applyDirs(bodyEl); }
   function setSaveStatus(text) { $('saveStatus').textContent = text || ''; }
 
   function setEditorColor(c) {
@@ -440,7 +438,7 @@
     editor.retryTimer = setTimeout(editorSave, 5000);
   }
 
-  titleEl.addEventListener('input', scheduleSave);
+  titleEl.addEventListener('input', () => { R.applyTitleDir(titleEl, titleEl.value); scheduleSave(); });
   titleEl.addEventListener('blur', () => editorSave());
   titleEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); bodyEl.focus(); R.placeCaretAtEnd(bodyEl); }

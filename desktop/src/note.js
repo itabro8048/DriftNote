@@ -52,7 +52,7 @@
   }
   function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
 
-  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); R.applyListDirs(bodyEl); }
+  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); R.applyDirs(bodyEl); }
 
   function setColor(c) {
     color = c;
@@ -165,7 +165,7 @@
   }
   window.addEventListener('focus', () => setFocused(true));
   window.addEventListener('blur', () => setFocused(false));
-  function updateUntitled() { document.body.classList.toggle('untitled', !titleEl.value.trim()); }
+  function updateUntitled() { document.body.classList.toggle('untitled', !titleEl.value.trim()); R.applyTitleDir(titleEl, titleEl.value); }
 
   // ---------- menu: colors, notes list, delete ----------
   $('menuBtn').addEventListener('click', () => openPopup(menu));

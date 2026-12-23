@@ -44,6 +44,13 @@ test('normalizeText removes niqqud and case', () => {
   assert.equal(normalizeText('שָׁלוֹם World'), 'שלום world');
 });
 
+test('normalizeText treats maqaf, gershayim and geresh as - " \'', () => {
+  assert.equal(normalizeText('תל־אביב'), 'תל-אביב');
+  assert.equal(normalizeText('צה״ל'), 'צה"ל');
+  assert.equal(normalizeText('ג׳ירפה'), "ג'ירפה");
+  assert.equal(normalizeText('“quote” – dash'), '"quote" - dash');
+});
+
 test('auth: missing or wrong key is 401, openapi is public', async () => {
   const { call } = setup();
   assert.equal((await call('GET', '/notes', undefined, null)).status, 401);

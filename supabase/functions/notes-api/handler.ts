@@ -171,12 +171,19 @@ export function pickColor(notes: NoteRow[]): string {
 
 // ---------- search / listing ----------
 
-/** Lowercase, Unicode-normalize, and drop Hebrew niqqud/cantillation so searches match either way. */
+/**
+ * Lowercase, Unicode-normalize, drop Hebrew niqqud/cantillation, and treat Hebrew ־ ״ ׳ (and curly
+ * quotes, dashes) as the plain - " ' so searches match either way. Same rule as searchKey in
+ * shared/richtext.js.
+ */
 export function normalizeText(s: string): string {
   return s
     .normalize('NFKD')
-    .replace(/[֑-ׇ]/g, '') // Hebrew points and cantillation marks
-    .replace(/[̀-ͯ]/g, '') // Latin combining accents
+    .replace(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/g, '') // Hebrew points and cantillation marks
+    .replace(/[\u0300-\u036F]/g, '') // Latin combining accents
+    .replace(/[\u05BE\u2010-\u2015\u2212]/g, '-')
+    .replace(/[\u05F4\u201C\u201D\u201E]/g, '"')
+    .replace(/[\u05F3\u2018\u2019\u201A]/g, "'")
     .toLocaleLowerCase();
 }
 
