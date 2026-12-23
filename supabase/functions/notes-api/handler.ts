@@ -163,6 +163,12 @@ export function validateFields(input: unknown, mode: 'create' | 'update'): NoteP
   return out;
 }
 
+/** Color for a new note: one no active note uses, else the least used (same rule as shared/colors.js). */
+export function pickColor(notes: NoteRow[]): string {
+  const count = (c: string) => notes.filter((n) => !n.deleted_at && n.color === c).length;
+  return COLORS.reduce<string>((best, c) => (count(c) < count(best) ? c : best), COLORS[0]);
+}
+
 // ---------- search / listing ----------
 
 /** Lowercase, Unicode-normalize, and drop Hebrew niqqud/cantillation so searches match either way. */
@@ -272,7 +278,9 @@ function makeOps(store: NotesStore, now: () => Date) {
       return publicNote(await mustGet(id));
     },
     async create(body: unknown) {
-      return publicNote(await store.insert(validateFields(body, 'create')));
+      const fields = validateFields(body, 'create');
+      fields.color ??= pickColor(await store.listAll());
+      return publicNote(await store.insert(fields));
     },
     async update(id: string, body: unknown) {
       const patch = validateFields(body, 'update');
@@ -350,7 +358,7 @@ export const MCP_TOOLS = [
   {
     name: 'create_note',
     title: 'Create a note',
-    description: 'Create a new note. Needs a title or content. Default color is yellow.',
+    description: 'Create a new note. Needs a title or content. Without a color, it gets one that is not in use yet.',
     inputSchema: { type: 'object', properties: writableProps, additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },

@@ -8,6 +8,7 @@ const {
 const path = require('node:path');
 const fs = require('node:fs');
 const config = require('./config.js');
+const { pickColor } = require('./colors.js');
 
 // Note body colors (match note.css): a soft tint in light mode, a dark body in Windows dark mode.
 const TINTS = {
@@ -369,13 +370,13 @@ ipcMain.handle('note:hide', (event, finalText) => {
   entry.win.close();
 });
 
-ipcMain.handle('db:create', async (event, fields = {}) => {
+ipcMain.handle('db:create', async (event) => {
   const sourceId = fromNote(event);
   const source = sourceId && noteWindows.get(sourceId);
   const near = source && !source.win.isDestroyed() ? source.win.getBounds() : null;
   const rect = defaultRect(near);
   const row = await hubCall('create', {
-    color: fields.color || 'yellow',
+    color: pickColor(notesById.values()),
     on_desktop: true,
     desktop_x: rect.x, desktop_y: rect.y, desktop_w: rect.width, desktop_h: rect.height,
   });
@@ -394,7 +395,7 @@ function newNoteFromTray() {
   if (!state.user) { showManager(); return; }
   const rect = defaultRect(null);
   hubCall('create', {
-    color: 'yellow', on_desktop: true,
+    color: pickColor(notesById.values()), on_desktop: true,
     desktop_x: rect.x, desktop_y: rect.y, desktop_w: rect.width, desktop_h: rect.height,
   }).then((row) => {
     notesById.set(row.id, row);

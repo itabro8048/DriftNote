@@ -125,6 +125,22 @@
     return normalize(row.content_html != null && row.content_html !== '' ? row.content_html : fromText(row.content || ''));
   }
 
+  /**
+   * Puts each list item's bullet or number on the side its text starts from (right for Hebrew).
+   * Display only: sanitize() drops `dir`, so it is never saved. An item with no letters yet
+   * follows the item before it.
+   */
+  function applyListDirs(el) {
+    let prev = null;
+    for (const li of el.querySelectorAll('li')) {
+      const own = Array.from(li.childNodes).filter((n) => !/^(UL|OL)$/.test(n.nodeName)).map((n) => n.textContent).join('');
+      const letter = own.match(/\p{L}/u);
+      const dir = letter ? (/[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(letter[0]) ? 'rtl' : 'ltr') : prev || 'ltr';
+      if (li.getAttribute('dir') !== dir) li.setAttribute('dir', dir);
+      prev = dir;
+    }
+  }
+
   /** Paste as safe formatted text. */
   function handlePaste(e) {
     e.preventDefault();
@@ -301,7 +317,7 @@
   }
 
   root.DriftRich = {
-    sanitize, normalize, toText, fromText, bodyHtml, handlePaste, exec, isActive, handleShortcut, isEmpty,
+    sanitize, normalize, toText, fromText, bodyHtml, handlePaste, exec, isActive, handleShortcut, isEmpty, applyListDirs,
     mountToolbar, placeCaretAtEnd,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

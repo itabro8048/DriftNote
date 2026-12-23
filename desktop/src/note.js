@@ -52,7 +52,7 @@
   }
   function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
 
-  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); }
+  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); R.applyListDirs(bodyEl); }
 
   function setColor(c) {
     color = c;
@@ -212,7 +212,7 @@
 
   // ---------- header ----------
   async function newNote() {
-    try { await api.invoke('db:create', { color }); } catch { toast("Couldn't create a note.", true); }
+    try { await api.invoke('db:create'); } catch { toast("Couldn't create a note.", true); }
   }
   $('new').addEventListener('click', newNote);
   $('hide').addEventListener('click', async () => api.invoke('note:hide', await flush()));

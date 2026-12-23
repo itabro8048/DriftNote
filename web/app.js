@@ -150,6 +150,7 @@
       c.className = 'c';
       c.dir = 'auto';
       c.innerHTML = R.bodyHtml(n); // sanitized: only b/i/u/s, lists and blocks
+      R.applyListDirs(c);
       inner.append(c);
     }
     b.append(inner);
@@ -297,7 +298,7 @@
     retryTimer: null,
   };
 
-  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); }
+  function updatePlaceholder() { bodyEl.classList.toggle('empty', R.isEmpty(bodyEl)); R.applyListDirs(bodyEl); }
   function setSaveStatus(text) { $('saveStatus').textContent = text || ''; }
 
   function setEditorColor(c) {
@@ -317,7 +318,7 @@
     FIELDS.title.write(n ? n.title : '');
     FIELDS.body.write(n ? R.bodyHtml(n) : '');
     for (const k of NAMES) editor.base[k] = FIELDS[k].read();
-    setEditorColor(n ? n.color : 'yellow');
+    setEditorColor(n ? n.color : window.DriftColors.pickColor(notes.values()));
     setEditorPinned(n ? n.pinned : false);
     $('banner').hidden = true;
     $('format').hidden = true;

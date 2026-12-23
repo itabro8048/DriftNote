@@ -10,3 +10,5 @@ supabase/.branches/
 *.log
 web/richtext.js
 desktop/src/richtext.js
+web/colors.js
+desktop/src/colors.js

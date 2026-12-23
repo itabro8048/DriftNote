@@ -68,7 +68,7 @@ export function buildOpenApi(baseUrl: string) {
         post: {
           operationId: 'createNote',
           summary: 'Create a note',
-          description: 'Create a new note. Needs a title or content. Default color is yellow.',
+          description: 'Create a new note. Needs a title or content. Without a color, it gets one that is not in use yet.',
           requestBody: {
             required: true,
             content: { 'application/json': { schema: { $ref: '#/components/schemas/NoteInput' } } },

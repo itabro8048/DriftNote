@@ -79,7 +79,7 @@
     const b = document.createElement('div');
     b.className = 'b';
     b.dir = 'auto';
-    if (n.content.trim()) b.innerHTML = R.bodyHtml(n); // sanitized: only b/i/u/s, lists, blocks
+    if (n.content.trim()) { b.innerHTML = R.bodyHtml(n); R.applyListDirs(b); } // sanitized: only b/i/u/s, lists, blocks
     else if (!n.title) { b.textContent = 'Empty note'; b.classList.add('placeholder'); }
     open.append(b);
     li.append(open);

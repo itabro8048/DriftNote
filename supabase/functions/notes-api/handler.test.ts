@@ -184,3 +184,20 @@ test('MCP handshake, tools and errors', async () => {
   // the path key is only for MCP
   assert.equal((await call('GET', `/notes/${KEY}`, undefined, null)).status, 401);
 });
+
+test('a new note without a color gets one that is not in use', async () => {
+  const { call } = setup();
+  const colors: string[] = [];
+  let last = '';
+  for (let i = 0; i < 7; i++) {
+    const { body } = await call('POST', '/notes', { title: `n${i}` });
+    colors.push(body.color);
+    last = body.id;
+  }
+  assert.equal(new Set(colors).size, 7);
+  // a color is free again once its note is in the Trash
+  await call('DELETE', `/notes/${last}`);
+  assert.equal((await call('POST', '/notes', { title: 'again' })).body.color, colors[6]);
+  // an explicit color always wins
+  assert.equal((await call('POST', '/notes', { title: 'x', color: 'pink' })).body.color, 'pink');
+});
