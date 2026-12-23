@@ -1,11 +1,14 @@
 # DriftNote
 
-Real-time synced sticky notes: a Windows desktop widget, an iPhone app (PWA), and an API so ChatGPT and Gemini can read and edit your notes. Every change shows up everywhere immediately.
+Real-time synced sticky notes and reminders: a Windows desktop widget, an iPhone app (PWA), and an API so AI assistants (Claude, Gemini, ChatGPT) can read and edit your notes and tasks. Every change shows up everywhere immediately.
+
+**Features:** rich-text notes (Hebrew and English, bullets, checkboxes), colors, pin, Trash; projects (with archive and Trash) for notes and tasks; a Reminders tab (Late, Today, Upcoming, No date, Done) with due dates and reminder times; reminder notifications on the iPhone and Windows that repeat every 5 minutes (up to 12 times) until the task is done or snoozed; a Home tab on the iPhone with what changed and what's coming up.
 
 | Part | What it is | Where it lives |
 |---|---|---|
-| Database + login | Supabase (free tier), table `public.notes`, realtime | `supabase/migrations/` |
-| AI API | Supabase Edge Function `notes-api`: REST + OpenAPI for ChatGPT, MCP for Gemini | `supabase/functions/notes-api/` |
+| Database + login | Supabase (free tier): tables `notes`, `tasks`, `projects`, `push_subscriptions`; realtime | `supabase/migrations/` |
+| AI API | Supabase Edge Function `notes-api`: REST + OpenAPI, and MCP for Claude, Gemini and ChatGPT | `supabase/functions/notes-api/` |
+| Notifications | Edge Function `push-send`, called every minute by `pg_cron`: Web Push to the iPhone; Windows shows the same alerts | `supabase/functions/push-send/` |
 | Windows app | Electron: one floating window per desktop note, a tray icon, an "All notes" window | `desktop/` |
 | iPhone app | Static PWA on GitHub Pages | `web/` |
 | Automation | GitHub Actions: deploy web, build installer, deploy API, keep-alive, weekly backup | `.github/workflows/` |
@@ -14,8 +17,9 @@ Real-time synced sticky notes: a Windows desktop widget, an iPhone app (PWA), an
 
 - All clients talk to one Supabase database and get live updates over Supabase Realtime.
 - The PC and iPhone sign in with your email and password. Row Level Security limits every query to your own notes.
-- ChatGPT and Gemini use the `notes-api` function with a private API key (`NOTES_API_KEY`). The function writes as your user (`OWNER_USER_ID`).
-- **Deleting never destroys a note right away.** It moves the note to the Trash (`deleted_at`). Only the PC's Trash view can delete forever.
+- AI assistants use the `notes-api` function with a private API key (`NOTES_API_KEY`). The function writes as your user (`OWNER_USER_ID`).
+- **Deleting never destroys anything right away.** Notes, tasks and projects go to the Trash (`deleted_at`). Only the PC's Trash view (notes) and the iPhone's project Trash can delete forever. Deleting a project forever keeps its notes and tasks (they just lose the project).
+- **Reminders:** a task's `remind_at` is the time. Every minute the database finds due reminders (`claim_due_reminders()`) and `push-send` sends them to every phone that turned notifications on. It repeats every 5 minutes, up to 12 times, until the task is done, deleted or snoozed (a new `remind_at`). A reminder found more than an hour late is sent once as "Missed reminder". The Windows app sees the same alert through realtime (`remind_sent_at`) and shows a Windows notification, but only while it's running.
 - `pinned` is iPhone-only (pinned notes go on top). `on_desktop` is Windows-only (which notes are widgets).
 - Moving or resizing a widget doesn't reorder the iPhone list: `updated_at` only changes when title, content, color, pinned or Trash status change.
 
@@ -41,11 +45,15 @@ Base URL: `https://<project-ref>.supabase.co/functions/v1/notes-api`
 | GET | `/openapi.json` | OpenAPI 3.1 spec, no key needed |
 | GET | `/notes` | `?q=` (every word must match, Hebrew-safe), `?color=`, `?pinned=`, `?on_desktop=`, `?trash=true`, `?include_deleted=true`, `?limit=` (default 50) |
 | GET | `/notes/{id}` | |
-| POST | `/notes` | `title`, `content`, `color`, `pinned`, `on_desktop` |
+| POST | `/notes` | `title`, `content`, `color`, `pinned`, `on_desktop`, `project_id` |
 | PATCH | `/notes/{id}` | Any of the fields above |
 | DELETE | `/notes/{id}` | Moves the note to the Trash |
 | POST | `/notes/{id}/restore` | Takes it out of the Trash |
-| POST | `/mcp` | MCP (Streamable HTTP, stateless JSON). Tools: `list_notes`, `get_note`, `create_note`, `update_note`, `delete_note`, `restore_note` |
+| GET, POST | `/tasks` | List (filters: see `/openapi.json`; `?include_deleted=true`) or create: `title`, `details`, `due_date` (YYYY-MM-DD), `remind_at` (date and time with offset), `project_id`, `done` |
+| GET, PATCH, DELETE | `/tasks/{id}` | DELETE moves it to the Trash; `POST /tasks/{id}/restore` brings it back |
+| GET, POST | `/projects` | List (`?include_archived=true`, `?include_deleted=true`) or create: `name`, `color` |
+| GET, PATCH, DELETE | `/projects/{id}` | PATCH can archive; DELETE moves it to the Trash; `POST /projects/{id}/restore` brings it back |
+| POST | `/mcp` | MCP (Streamable HTTP, stateless JSON). 17 tools: `list_/get_/create_/update_/delete_/restore_note`, the same six for tasks, and `list_/create_/update_/delete_/restore_project` |
 | POST | `/mcp/<key>` | The same, with the key in the URL, for clients that can't send headers |
 
 Auth: `Authorization: Bearer <NOTES_API_KEY>`.
@@ -56,7 +64,7 @@ These are the one-time steps, in order.
 
 ### 1. Supabase project
 1. Sign up at [supabase.com](https://supabase.com) → **New project**. Name `DriftNote`, region **Central EU (Frankfurt)**, generate a strong database password and keep it in your password manager.
-2. **SQL Editor** → New query → paste all of `supabase/migrations/20261202000000_notes.sql` → **Run**.
+2. **SQL Editor** → New query → paste each file in `supabase/migrations/`, oldest first, → **Run**. (Migrations are never applied automatically. They only add things, so running one again is safe.)
 3. **Authentication → Sign In / Providers**: Email enabled, **Allow new users to sign up: off**.
 4. **Authentication → Users → Add user → Create new user**: your email and a password, **Auto Confirm User** on. Copy the user's **UID**.
 5. **Project Settings → API Keys**: copy the **Project URL** and the **publishable** key into `config.js`.
@@ -96,20 +104,22 @@ $env:DRIFTNOTE_API_KEY = Get-Clipboard
 Every step must say PASS.
 
 ### 6. iPhone
-Open `https://itabro8048.github.io/DriftNote/` in **Safari** → Share → **Add to Home Screen** → open it from the Home Screen and sign in.
+Open `https://itabro8048.github.io/DriftNote/` in **Safari** → Share → **Add to Home Screen** → open it from the Home Screen and sign in. For reminders: **Account → Allow notifications** (this only works in the Home Screen app, not in Safari).
+
+### 6b. Notifications (one time)
+Copy a Supabase access token to the clipboard and run `pwsh -NoProfile -File scripts/setup-push.ps1`. It sets the Web Push keys and the every-minute timer without printing any secret. Delete the access token in Supabase afterwards.
 
 ### 7. Windows
-Tag a release: `git tag v1.0.0; git push --tags`. When **Build Windows app** finishes, download `DriftNote-Setup-1.0.0.exe` from the repo's **Releases** page and run it. The installer isn't signed, so Windows SmartScreen will warn you: click **More info → Run anyway**. Sign in from the "All notes" window. Later versions install themselves (tray → **Restart to update**).
+Raise `version` in `desktop/package.json`, then tag a release with the same number: `git tag v1.1.0; git push --tags`. When **Build Windows app** finishes, download `DriftNote-Setup-1.1.0.exe` from the repo's **Releases** page and run it. The installer isn't signed, so Windows SmartScreen will warn you: click **More info → Run anyway**. Sign in from the "All notes" window. Later versions install themselves (tray → **Restart to update**).
 
-### 8. ChatGPT (Custom GPT)
-ChatGPT → **GPTs → Create → Configure**:
-- Name: DriftNote. Instructions: "You manage my DriftNote sticky notes. Notes can be Hebrew or English. Ask before deleting."
-- **Actions → Create new action → Import from URL**: `https://<project-ref>.supabase.co/functions/v1/notes-api/openapi.json`
-- **Authentication → API Key → Auth Type: Bearer**, paste the key.
-- Save with visibility **Only me**.
+### 8. Claude and ChatGPT
+Both connect over MCP. Use the URL with the key in it, `https://<project-ref>.supabase.co/functions/v1/notes-api/mcp/<key>` (treat it like a password), with no other authentication.
+- **Claude** (claude.ai): Settings → Connectors → **Add custom connector**, paste the URL.
+- **ChatGPT**: custom GPTs with Actions were retired in December 2026. Add DriftNote as a custom MCP connector (Settings → Apps / Connectors → Create; in a work or school workspace an admin must allow custom connectors first).
+- Tools other than MCP can still use the REST API and `/openapi.json` with `Authorization: Bearer <key>`.
 
 ### 9. Gemini
-- **Gemini app** (if your account has it: Settings → Connected apps → Add a custom app): server URL `https://<project-ref>.supabase.co/functions/v1/notes-api/mcp/<key>`. This form puts the key in the URL, so treat that URL like a password.
+- **Gemini app** (if your account has it: Connectors → add a custom connector): server URL `https://<project-ref>.supabase.co/functions/v1/notes-api/mcp/<key>`. This form puts the key in the URL, so treat that URL like a password.
 - **Gemini CLI** (`%USERPROFILE%\.gemini\settings.json`):
   ```json
   {
@@ -124,11 +134,16 @@ ChatGPT → **GPTs → Create → Configure**:
 
 ## Rotate the API key
 Do this if the key may have leaked (for example, if the `/mcp/<key>` URL was shared).
-1. Run the key block in step 3 again. It replaces the key in Supabase and GitHub, and the old key stops working immediately.
-2. Paste the new key into the Custom GPT's Action authentication, the Gemini app's custom app URL, and/or Gemini CLI `settings.json`.
+1. Copy a Supabase access token to the clipboard and run `pwsh -NoProfile -File scripts/setup-secrets.ps1 -RotateKeyOnly` (or run the key block in step 3 again). It replaces the key in Supabase and GitHub, and the old key stops working immediately.
+2. Put the new `/mcp/<key>` URL into every connector that uses it (Claude, Gemini, ChatGPT), and the new key into Gemini CLI `settings.json`.
 
 ## Restore from a backup
-**Actions → Back up notes** → open a run → download the artifact. It's a JSON file with `notes: [...]`. To bring a note back, `POST /notes` its `title`, `content`, `color` and `pinned` (the smoke-test script shows how to call the API from PowerShell). Notes that are only in the Trash can just be restored from the PC's Trash view.
+**Actions → Back up notes** (runs weekly) → open a run → download the artifact. It holds three JSON files:
+- `driftnote-backup-<date>.json`: all notes, including the Trash (`notes: [...]`).
+- `driftnote-tasks-<date>.json`: all tasks, including done and deleted ones (`tasks: [...]`).
+- `driftnote-projects-<date>.json`: all projects, including archived and deleted ones (`projects: [...]`).
+
+To bring something back, `POST` it to `/projects` first, then `/notes` and `/tasks` with the new `project_id` (the smoke-test script shows how to call the API from PowerShell). Anything that is only in a Trash can just be restored in the apps. The artifact holds your real notes: keep the download private.
 
 ## Development
 ```powershell
