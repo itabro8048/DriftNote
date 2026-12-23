@@ -704,7 +704,9 @@ const writableProps = {
   content: {
     type: 'string',
     maxLength: CONTENT_MAX,
-    description: 'Note body as plain text. Line breaks allowed. Changing it removes any bold/lists/alignment the user added in the apps.',
+    description:
+      'Note body as plain text. Line breaks allowed. A line starting with "☐ " is an open checkbox, "☑ " a ticked one. ' +
+      'Changing it removes any bold/lists/alignment the user added in the apps.',
   },
   color: { type: 'string', enum: [...COLORS], description: 'Note color.' },
   pinned: { type: 'boolean', description: 'Pinned notes show at the top of the iPhone app.' },
@@ -1024,7 +1026,8 @@ async function handleRpc(ops: ReturnType<typeof makeOps>, msg: JsonRpcMessage): 
           'DriftNote is the user\'s personal sticky notes, synced to their iPhone and Windows desktop. ' +
           'Notes may be in Hebrew or English. Deleting moves a note to the Trash; ask before deleting. ' +
           'It also has tasks (the Reminders list: a title, an optional due date, done or open) and projects ' +
-          '(a name and a color) that notes and tasks can belong to. Due dates are plain dates (YYYY-MM-DD).',
+          '(a name and a color) that notes and tasks can belong to. Due dates are plain dates (YYYY-MM-DD). ' +
+          'In note text, lines starting with "☐ " / "☑ " are checklist items (open / ticked).',
       });
     }
     case 'ping':

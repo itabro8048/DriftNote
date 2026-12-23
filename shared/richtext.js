@@ -4,6 +4,10 @@
 // Model: a note stores `content` (plain text, always present: used by search and the AI API) and
 // `content_html` (formatted body, or null for plain notes). Apps write both; when anything else
 // changes only `content` (e.g. ChatGPT), the database clears `content_html` so they never disagree.
+//
+// Checklists: <ul data-type="checklist"> with <li data-checked="true"> for ticked items. In `content`
+// they are "☐ item" / "☑ item" lines, and fromText turns such lines back into a checklist, so the AI
+// can read and write them. (Apps older than this show a checklist as a bulleted list.)
 (function (root) {
   'use strict';
 
@@ -15,7 +19,7 @@
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  /** Keep only safe formatting: b i u s, lists, line blocks, <br>, and text-align. Everything else becomes text. */
+  /** Keep only safe formatting: b i u s, lists, checklists, line blocks, <br>, and text-align. Everything else becomes text. */
   function sanitize(html) {
     const doc = new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html');
     const out = document.createElement('div');
@@ -40,6 +44,8 @@
         el = document.createElement(BLOCKS.has(tag) ? tag.toLowerCase() : 'div');
         const align = (node.style && node.style.textAlign) || node.getAttribute('align');
         if (align && ALIGN.has(align.toLowerCase())) el.style.textAlign = align.toLowerCase();
+        if (tag === 'UL' && node.getAttribute('data-type') === 'checklist') el.setAttribute('data-type', 'checklist');
+        if (tag === 'LI' && node.getAttribute('data-checked') === 'true') el.setAttribute('data-checked', 'true');
       } else if (tag === 'SPAN' || tag === 'FONT') {
         // Pasted text often carries bold/italic/etc. as inline styles on spans.
         const st = node.style || {};
@@ -87,15 +93,18 @@
         if (tag === 'BR') { flush(); continue; }
         if (tag === 'UL' || tag === 'OL') {
           if (line) flush();
-          walk(child, { ordered: tag === 'OL', n: 0 });
+          walk(child, { ordered: tag === 'OL', check: tag === 'UL' && child.getAttribute('data-type') === 'checklist', n: 0 });
           continue;
         }
         if (tag === 'LI') {
           if (line) flush();
           const n = listInfo ? ++listInfo.n : 1;
-          line = listInfo && listInfo.ordered ? `${n}. ` : '• ';
+          line = !listInfo ? '• '
+            : listInfo.check ? (child.getAttribute('data-checked') === 'true' ? '☑ ' : '☐ ')
+            : listInfo.ordered ? `${n}. ` : '• ';
+          const before = lines.length;
           walk(child, null);
-          flush();
+          if (line || lines.length === before) flush(); // a closing <br> is not an extra line
           continue;
         }
         if (tag === 'DIV' || tag === 'P') {
@@ -114,10 +123,26 @@
     return lines.join('\n');
   }
 
-  /** Plain text -> formatted body (one block per line). */
+  // "☐ item", "☑ item", and the Markdown "- [ ] item" / "- [x] item" an AI may write
+  const CHECK_LINE = /^\s*(?:([☐☑✅])|-\s*\[([ xX])\])\s?(.*)$/;
+
+  /** Plain text -> formatted body (one block per line; ☐ / ☑ lines become a checklist). */
   function fromText(text) {
     if (!text) return '';
-    return text.split('\n').map((l) => `<div>${l ? escapeHtml(l) : '<br>'}</div>`).join('');
+    let out = '';
+    let items = '';
+    for (const l of text.split('\n')) {
+      const m = CHECK_LINE.exec(l);
+      if (m) {
+        const done = m[1] ? m[1] !== '☐' : m[2] !== ' ';
+        items += `<li${done ? ' data-checked="true"' : ''}>${m[3] ? escapeHtml(m[3]) : '<br>'}</li>`;
+        continue;
+      }
+      if (items) { out += `<ul data-type="checklist">${items}</ul>`; items = ''; }
+      out += `<div>${l ? escapeHtml(l) : '<br>'}</div>`;
+    }
+    if (items) out += `<ul data-type="checklist">${items}</ul>`;
+    return out;
   }
 
   /** The formatted body of a note row (falls back to its plain text). */
@@ -235,8 +260,43 @@
     clear: 'removeFormat',
   };
 
+  /** The checklist <ul> around the caret, if any. */
+  function caretChecklist() {
+    const sel = document.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    const n = sel.anchorNode;
+    const el = n && (n.nodeType === 1 ? n : n.parentElement);
+    return el ? el.closest('ul[data-type="checklist"]') : null;
+  }
+  function caretItem() {
+    const sel = document.getSelection();
+    const n = sel && sel.anchorNode;
+    const el = n && (n.nodeType === 1 ? n : n.parentElement);
+    return el ? el.closest('li') : null;
+  }
+
+  /** Turns the current lines into a checklist, or a checklist back into plain lines. */
+  function toggleChecklist() {
+    const ul = caretChecklist();
+    if (ul) {
+      // back to plain lines: only the selected items leave; the rest of the list stays a checklist
+      document.execCommand('insertUnorderedList');
+      return;
+    }
+    if (!document.queryCommandState('insertUnorderedList')) document.execCommand('insertUnorderedList');
+    const list = caretChecklistOrList();
+    if (list) list.setAttribute('data-type', 'checklist');
+  }
+  function caretChecklistOrList() {
+    const li = caretItem();
+    return li ? li.closest('ul') : null;
+  }
+
   function exec(name) {
+    if (name === 'checklist') { toggleChecklist(); return; }
     if (name === 'clear') {
+      const ul = caretChecklist();
+      if (ul) { ul.removeAttribute('data-type'); for (const li of ul.querySelectorAll('li[data-checked]')) li.removeAttribute('data-checked'); }
       document.execCommand('removeFormat');
       // also undo lists and alignment on the current block
       if (document.queryCommandState('insertUnorderedList')) document.execCommand('insertUnorderedList');
@@ -267,6 +327,8 @@
 
   function isActive(name) {
     if (name === 'clear') return false;
+    if (name === 'checklist') return !!caretChecklist();
+    if (name === 'bullets' && caretChecklist()) return false;
     try { return document.queryCommandState(COMMANDS[name]); } catch { return false; }
   }
 
@@ -301,6 +363,7 @@
     { name: 'strike', label: 'Strikethrough (Ctrl+T)', icon: svg('<path d="M4 10h12M13.5 6.5C13 5 11.7 4 10 4 8 4 6.5 5.2 6.5 6.8c0 1.3.9 2.2 3.5 3.2M7 13.6C7.5 15.1 8.6 16 10.2 16c2.1 0 3.6-1.2 3.6-2.9 0-.6-.2-1.2-.6-1.7"/>') },
     { sep: true },
     { name: 'bullets', label: 'Bulleted list (Ctrl+Shift+L)', icon: svg('<circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="14" r="1" fill="currentColor" stroke="none"/><path d="M8 6h8M8 10h8M8 14h8"/>') },
+    { name: 'checklist', label: 'Checklist', icon: svg('<rect x="2.8" y="3.6" width="4.4" height="4.4" rx="1"/><path d="M3.6 13.6l1.2 1.2 2.3-2.6M10 5.8h6.5M10 13.6h6.5"/>') },
     { name: 'numbers', label: 'Numbered list', icon: svg('<path d="M3.5 4.5h1v3M3.3 7.5h2.2M3.4 11.6c.2-.5.6-.8 1.1-.8.6 0 1 .4 1 .9 0 .9-2.1 1.5-2.1 2.8h2.2M8 6h8M8 10h8M8 14h8" stroke-width="1.3"/>') },
     { sep: true },
     {
@@ -396,12 +459,52 @@
         g.btn.innerHTML = (active || g.items[0]).icon;
       }
     }
+    mountChecklists(editor, () => { refresh(); onChange && onChange(); });
     document.addEventListener('selectionchange', refresh);
     document.addEventListener('pointerdown', (e) => {
       if (!groups.some((g) => g.btn.contains(e.target) || g.pop.contains(e.target))) closeGroups();
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeGroups(); });
     return { refresh, closeGroups };
+  }
+
+  /** The checklist item whose box is at this point, or null. The box sits at the item's start side. */
+  const BOX = 30; // px from the item's start edge
+  function boxAt(e) {
+    const li = e.target && e.target.closest && e.target.closest('ul[data-type="checklist"] > li');
+    if (!li) return null;
+    const r = li.getBoundingClientRect();
+    const rtl = getComputedStyle(li).direction === 'rtl';
+    const x = rtl ? r.right - e.clientX : e.clientX - r.left;
+    return x >= -4 && x <= BOX ? li : null;
+  }
+
+  /**
+   * Tapping a box ticks or unticks it (without moving the caret or opening the keyboard).
+   * A new item made with Enter starts unticked. `onChange` runs after a tick.
+   */
+  function mountChecklists(editor, onChange) {
+    const block = (e) => { if (boxAt(e)) e.preventDefault(); };
+    editor.addEventListener('mousedown', block);
+    editor.addEventListener('touchstart', (e) => {
+      const t = e.touches && e.touches[0];
+      if (t && boxAt({ target: e.target, clientX: t.clientX })) e.preventDefault();
+    }, { passive: false });
+    editor.addEventListener('pointerdown', (e) => {
+      const li = boxAt(e);
+      if (!li) return;
+      e.preventDefault();
+      if (li.getAttribute('data-checked') === 'true') li.removeAttribute('data-checked');
+      else li.setAttribute('data-checked', 'true');
+      onChange && onChange();
+    });
+    editor.addEventListener('input', (e) => {
+      if (e.inputType !== 'insertParagraph') return;
+      const li = caretItem();
+      if (li && li.closest('ul[data-type="checklist"]')) {
+        li.removeAttribute('data-checked'); // Enter copies the old item, tick included
+      }
+    });
   }
 
   function placeCaretAtEnd(el) {
@@ -416,6 +519,6 @@
   root.DriftRich = {
     sanitize, normalize, toText, fromText, bodyHtml, handlePaste, exec, isActive, handleShortcut, isEmpty,
     lineDir, resolveDirs, applyDirs, applyTitleDir, isolateSignedNumbers, searchKey,
-    mountToolbar, placeCaretAtEnd,
+    mountToolbar, mountChecklists, placeCaretAtEnd,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

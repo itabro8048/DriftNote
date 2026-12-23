@@ -38,3 +38,13 @@ test('searchKey: nikud, case, maqaf, gershayim and geresh', () => {
   assert.equal(R.searchKey('ג׳ירפה'), R.searchKey("ג'ירפה"));
   assert.equal(R.searchKey('תל־אביב'), 'תל-אביב');
 });
+
+test('fromText: ☐ / ☑ lines (and Markdown - [ ] / - [x]) become a checklist', () => {
+  assert.equal(R.fromText('Shopping\n☐ milk\n☑ bread\nend'),
+    '<div>Shopping</div><ul data-type="checklist"><li>milk</li><li data-checked="true">bread</li></ul><div>end</div>');
+  assert.equal(R.fromText('- [ ] a\n- [x] b'),
+    '<ul data-type="checklist"><li>a</li><li data-checked="true">b</li></ul>');
+  assert.equal(R.fromText('☐ <b>'), '<ul data-type="checklist"><li>&lt;b&gt;</li></ul>');
+  // ordinary lines are unchanged
+  assert.equal(R.fromText('• bullet\n[ ] not a list\n- dash'), '<div>• bullet</div><div>[ ] not a list</div><div>- dash</div>');
+});

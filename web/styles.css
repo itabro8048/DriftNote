@@ -92,6 +92,19 @@ h1 { font-size: 28px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
 .card .c p { margin: 0; }
 .card .c ul, .card .c ol { margin: 0; padding: 0; }
 .card .c li { margin-inline-start: 20px; text-align: start; } /* Safari: else an item inherits its list's side */
+
+/* checklists: the box is drawn at the item's start side; DriftRich.mountChecklists handles taps */
+.card .c ul[data-type="checklist"] { list-style: none; }
+.card .c ul[data-type="checklist"] > li { position: relative; margin-inline-start: 0; padding-inline-start: 24px; }
+.card .c ul[data-type="checklist"] > li::before {
+  content: ''; position: absolute; inset-inline-start: 0; top: calc(.75em - 7px);
+  width: 14px; height: 14px; box-sizing: border-box; border-radius: 4px;
+  border: 1.6px solid currentColor; opacity: .7; cursor: pointer;
+}
+.card .c ul[data-type="checklist"] > li[data-checked="true"] { text-decoration: line-through; opacity: .55; }
+.card .c ul[data-type="checklist"] > li[data-checked="true"]::before {
+  content: "\2713"; opacity: 1; display: grid; place-items: center; font-weight: 700; font-size: .85em; line-height: 1;
+}
 .empty { text-align: center; color: var(--muted); margin-top: 18vh; }
 .fab {
   position: fixed; right: calc(20px + var(--safe-right)); bottom: calc(76px + var(--safe-bottom));
@@ -155,6 +168,19 @@ h1 { font-size: 28px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
 .rt p { margin: 0; }
 .rt ul, .rt ol { margin: 2px 0; padding: 0; }
 .rt li { margin-inline-start: 24px; text-align: start; }
+
+/* checklists: the box is drawn at the item's start side; DriftRich.mountChecklists handles taps */
+.rt ul[data-type="checklist"] { list-style: none; }
+.rt ul[data-type="checklist"] > li { position: relative; margin-inline-start: 0; padding-inline-start: 30px; }
+.rt ul[data-type="checklist"] > li::before {
+  content: ''; position: absolute; inset-inline-start: 0; top: calc(.75em - 10px);
+  width: 20px; height: 20px; box-sizing: border-box; border-radius: 5px;
+  border: 1.6px solid currentColor; opacity: .7; cursor: pointer;
+}
+.rt ul[data-type="checklist"] > li[data-checked="true"] { text-decoration: line-through; opacity: .55; }
+.rt ul[data-type="checklist"] > li[data-checked="true"]::before {
+  content: "\2713"; opacity: 1; display: grid; place-items: center; font-weight: 700; font-size: .85em; line-height: 1;
+}
 .rt.empty::before { content: attr(data-placeholder); color: color-mix(in srgb, var(--note-ink) 45%, transparent); position: absolute; pointer-events: none; }
 .savestatus { font-size: 13px; color: var(--danger); padding: 6px 18px calc(10px + var(--safe-bottom)); font-weight: 600; flex: none; }
 .savestatus:empty { display: none; }
