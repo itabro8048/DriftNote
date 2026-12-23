@@ -1,15 +1,17 @@
 // Run with: npm test   (Node 24 runs TypeScript directly)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHandler, normalizeText, routePath, safeEqual } from './handler.ts';
-import { memoryStore } from './memory-store.ts';
+import { createHandler, isPlainDate, MCP_TOOLS, normalizeText, routePath, safeEqual } from './handler.ts';
+import { memoryProjectsStore, memoryStore, memoryTasksStore } from './memory-store.ts';
 
 const KEY = 'k'.repeat(64);
 const BASE = 'https://abc.supabase.co/functions/v1/notes-api';
 
-function setup() {
+function setup(now?: () => Date) {
   const store = memoryStore();
-  const handle = createHandler({ store, apiKey: KEY, publicBaseUrl: BASE });
+  const tasks = memoryTasksStore();
+  const projects = memoryProjectsStore();
+  const handle = createHandler({ store, tasks, projects, apiKey: KEY, publicBaseUrl: BASE, now });
   async function call(method: string, path: string, body?: unknown, auth: string | null = KEY) {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (auth) headers.authorization = `Bearer ${auth}`;
@@ -23,7 +25,7 @@ function setup() {
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
   }
-  return { store, call, handle };
+  return { store, tasks, projects, call, handle };
 }
 
 test('routePath strips the function prefix', () => {
@@ -158,7 +160,7 @@ test('MCP handshake, tools and errors', async () => {
 
   assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' })).body.result !== undefined, true);
   const tools = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
-  assert.equal(tools.body.result.tools.length, 6);
+  assert.equal(tools.body.result.tools.length, 15);
 
   const created = await rpc({
     jsonrpc: '2.0', id: 4, method: 'tools/call',
@@ -207,4 +209,155 @@ test('a new note without a color gets one that is not in use', async () => {
   assert.equal((await call('POST', '/notes', { title: 'again' })).body.color, colors[6]);
   // an explicit color always wins
   assert.equal((await call('POST', '/notes', { title: 'x', color: 'pink' })).body.color, 'pink');
+});
+
+// ---------- tasks and projects ----------
+
+test('the original six note tools keep their names, and no tool uses a two-type field (Gemini)', () => {
+  const names = MCP_TOOLS.map((t) => t.name);
+  assert.deepEqual(names.slice(0, 6), ['list_notes', 'get_note', 'create_note', 'update_note', 'delete_note', 'restore_note']);
+  assert.ok(!JSON.stringify(MCP_TOOLS).includes('"type":["'));
+});
+
+test('isPlainDate accepts only real calendar dates', () => {
+  assert.equal(isPlainDate('2026-12-31'), true);
+  assert.equal(isPlainDate('2028-02-29'), true);
+  assert.equal(isPlainDate('2027-02-29'), false);
+  assert.equal(isPlainDate('2026-13-01'), false);
+  assert.equal(isPlainDate('2026-12-31T10:00'), false);
+});
+
+test('projects: create, unique active names, archive keeps notes and tasks, un-archive', async () => {
+  const { call } = setup();
+  const p = await call('POST', '/projects', { name: 'Garden' });
+  assert.equal(p.status, 201);
+  assert.equal(p.body.archived, false);
+  assert.ok(p.body.color);
+  assert.equal((await call('POST', '/projects', { name: ' garden ' })).status, 400); // same name
+  assert.equal((await call('POST', '/projects', { name: '   ' })).status, 400);
+  assert.equal((await call('POST', '/projects', { name: 'X', color: 'red' })).status, 400);
+  const second = await call('POST', '/projects', {});
+  assert.equal(second.status, 400);
+  // a second project gets a different color
+  const home = await call('POST', '/projects', { name: 'Home' });
+  assert.notEqual(home.body.color, p.body.color);
+
+  const note = await call('POST', '/notes', { title: 'Seeds', project_id: p.body.id });
+  assert.equal(note.body.project_id, p.body.id);
+  const task = await call('POST', '/tasks', { title: 'Plant', project_id: p.body.id });
+  assert.equal(task.body.project_id, p.body.id);
+
+  const arch = await call('PATCH', `/projects/${p.body.id}`, { archived: true });
+  assert.equal(arch.body.archived, true);
+  assert.equal((await call('GET', '/projects')).body.count, 1);
+  assert.equal((await call('GET', '/projects?include_archived=true')).body.count, 2);
+  assert.equal((await call('GET', `/notes/${note.body.id}`)).body.project_id, p.body.id); // kept
+  assert.equal((await call('GET', `/tasks/${task.body.id}`)).body.project_id, p.body.id); // kept
+
+  // while it's archived, the name is free; bringing it back then clashes
+  const again = await call('POST', '/projects', { name: 'Garden' });
+  assert.equal(again.status, 201);
+  assert.equal((await call('PATCH', `/projects/${p.body.id}`, { archived: false })).status, 400);
+  assert.equal((await call('PATCH', `/projects/${p.body.id}`, { name: 'Old garden', archived: false })).body.archived, false);
+  assert.equal((await call('DELETE', `/projects/${p.body.id}`)).status, 405); // never deleted
+});
+
+test('tasks: create, plain due dates, done, filters, sort, trash and restore', async () => {
+  const { call } = setup();
+  assert.equal((await call('POST', '/tasks', {})).status, 400);
+  assert.equal((await call('POST', '/tasks', { title: '  ' })).status, 400);
+  assert.equal((await call('POST', '/tasks', { title: 'x', due_date: '2026-02-30' })).status, 400);
+  assert.equal((await call('POST', '/tasks', { title: 'x', due_date: '2026-03-27T10:00:00Z' })).status, 400);
+  assert.equal((await call('POST', '/tasks', { title: 'x', project_id: crypto.randomUUID() })).status, 400);
+  assert.equal((await call('POST', '/tasks', { title: 'x', when: 'now' })).status, 400);
+
+  // the day Israel moves to summer time stays the same date
+  const dst = await call('POST', '/tasks', { title: 'Clocks change', due_date: '2026-03-27' });
+  assert.equal(dst.body.due_date, '2026-03-27');
+  const late = await call('POST', '/tasks', { title: 'Call the plumber', due_date: '2026-12-21' });
+  const nodate = await call('POST', '/tasks', { title: 'Herb box ideas', due_date: '' });
+  assert.equal(nodate.body.due_date, null);
+  const today = await call('POST', '/tasks', { title: 'להזמין כרטיסים', details: 'לטיול', due_date: '2026-12-23' });
+
+  const open = await call('GET', '/tasks');
+  assert.deepEqual(open.body.tasks.map((t: { title: string }) => t.title),
+    ['Clocks change', 'Call the plumber', 'להזמין כרטיסים', 'Herb box ideas']);
+  const dueNow = await call('GET', '/tasks?due_to=2026-12-23&due_from=2026-12-01');
+  assert.equal(dueNow.body.count, 2);
+  assert.equal((await call('GET', '/tasks?q=טיול')).body.count, 1);
+  assert.equal((await call('GET', '/tasks?project_id=none')).body.count, 4);
+  assert.equal((await call('GET', '/tasks?due_to=tomorrow')).status, 400);
+
+  const done = await call('PATCH', `/tasks/${late.body.id}`, { done: true });
+  assert.equal(done.body.done, true);
+  const doneAt = done.body.done_at;
+  // done again keeps the first done time
+  assert.equal((await call('PATCH', `/tasks/${late.body.id}`, { done: true })).body.done_at, doneAt);
+  assert.equal((await call('GET', '/tasks')).body.count, 3);
+  assert.equal((await call('GET', '/tasks?status=done')).body.count, 1);
+  assert.equal((await call('GET', '/tasks?status=all')).body.tasks.at(-1).id, late.body.id); // done last
+  assert.equal((await call('PATCH', `/tasks/${late.body.id}`, { done: false })).body.done_at, null);
+
+  assert.equal((await call('DELETE', `/tasks/${today.body.id}`)).body.in_trash, true);
+  assert.equal((await call('GET', '/tasks')).body.count, 3);
+  assert.equal((await call('GET', '/tasks?trash=true')).body.count, 1);
+  assert.equal((await call('GET', '/tasks?include_deleted=true&limit=5000')).body.count, 4); // backup sees everything
+  assert.equal((await call('POST', `/tasks/${today.body.id}/restore`)).body.in_trash, false);
+  assert.equal((await call('GET', '/tasks/not-a-uuid')).status, 400);
+  assert.equal((await call('GET', `/tasks/${crypto.randomUUID()}`)).status, 404);
+  assert.equal((await call('GET', '/tasks', undefined, null)).status, 401);
+  assert.equal((await call('GET', '/projects', undefined, null)).status, 401);
+});
+
+test('notes: optional project_id and filter; old requests behave as before', async () => {
+  const { call } = setup();
+  const p = await call('POST', '/projects', { name: 'Trip' });
+  const a = await call('POST', '/notes', { title: 'Packing', project_id: p.body.id });
+  const b = await call('POST', '/notes', { title: 'Plain' });
+  assert.equal(b.body.project_id, null);
+  assert.equal((await call('GET', `/notes?project_id=${p.body.id}`)).body.count, 1);
+  assert.equal((await call('GET', '/notes?project_id=none')).body.notes[0].id, b.body.id);
+  assert.equal((await call('GET', '/notes')).body.count, 2);
+  assert.equal((await call('PATCH', `/notes/${a.body.id}`, { project_id: '' })).body.project_id, null);
+  assert.equal((await call('PATCH', `/notes/${a.body.id}`, { project_id: crypto.randomUUID() })).status, 400);
+});
+
+test('MCP: task and project tools', async () => {
+  const { call } = setup();
+  let id = 100;
+  const tool = async (name: string, args: Record<string, unknown>) =>
+    (await call('POST', '/mcp', { jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name, arguments: args } })).body.result;
+  const proj = await tool('create_project', { name: 'Home' });
+  assert.equal(proj.isError, false);
+  const t = await tool('create_task', { title: 'Fix the gate', due_date: '2026-12-24', project_id: proj.structuredContent.id });
+  assert.equal(t.structuredContent.due_date, '2026-12-24');
+  const listed = await tool('list_tasks', { due_to: '2026-12-31', limit: 1000 });
+  assert.equal(listed.structuredContent.count, 1);
+  assert.equal((await tool('update_task', { id: t.structuredContent.id, done: true })).structuredContent.done, true);
+  assert.equal((await tool('list_tasks', {})).structuredContent.count, 0);
+  assert.equal((await tool('delete_task', { id: t.structuredContent.id })).structuredContent.in_trash, true);
+  assert.equal((await tool('restore_task', { id: t.structuredContent.id })).structuredContent.in_trash, false);
+  assert.equal((await tool('get_task', { id: t.structuredContent.id })).structuredContent.title, 'Fix the gate');
+  assert.equal((await tool('update_project', { id: proj.structuredContent.id, archived: true })).structuredContent.archived, true);
+  assert.equal((await tool('list_projects', {})).structuredContent.count, 0);
+  assert.equal((await tool('list_projects', { include_archived: true })).structuredContent.count, 1);
+  assert.equal((await tool('create_task', { title: '' })).isError, true);
+  // like list_notes, include_deleted is ignored by the tool (only the backup uses it, over REST)
+  await tool('delete_task', { id: t.structuredContent.id });
+  assert.equal((await tool('list_tasks', { include_deleted: true, status: 'all' })).structuredContent.count, 0);
+});
+
+test('OpenAPI lists the new operations and keeps descriptions under 300 characters', async () => {
+  const { call } = setup();
+  const spec = (await call('GET', '/openapi.json', undefined, null)).body;
+  const ops: string[] = [];
+  for (const item of Object.values(spec.paths) as Record<string, { operationId: string; description: string }>[]) {
+    for (const op of Object.values(item)) {
+      ops.push(op.operationId);
+      assert.ok(op.description.length <= 300, op.operationId);
+    }
+  }
+  for (const name of ['listNotes', 'createNote', 'getNote', 'updateNote', 'deleteNote', 'restoreNote',
+    'listTasks', 'createTask', 'getTask', 'updateTask', 'deleteTask', 'restoreTask',
+    'listProjects', 'createProject', 'getProject', 'updateProject']) assert.ok(ops.includes(name), name);
 });

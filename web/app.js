@@ -3,6 +3,7 @@
   'use strict';
   const cfg = window.DRIFTNOTE_CONFIG;
   const R = window.DriftRich;
+  const T = window.DriftTasks;
   // Login storage that survives iOS closing the Home Screen app.
   // iOS writes localStorage to disk lazily, so swiping the app away can lose the saved login.
   // IndexedDB commits each write durably; localStorage is kept as a mirror and a fallback.
@@ -61,6 +62,8 @@
 
   let user = null;
   let notes = new Map();
+  let tasks = new Map();
+  let projects = new Map();
   let channel = null;
   let realtimeUp = false;
   let retryTimer = null;
@@ -72,10 +75,27 @@
     if (res.error) throw new Error(res.error.message);
     return res.data;
   }
-  function mergeRow(row) {
-    const cur = notes.get(row.id);
-    if (!cur || row.updated_at >= cur.updated_at) notes.set(row.id, row);
+  function mergeInto(map, row) {
+    const cur = map.get(row.id);
+    if (!cur || row.updated_at >= cur.updated_at) map.set(row.id, row);
   }
+  const mergeRow = (row) => mergeInto(notes, row);
+  const mergeTask = (row) => mergeInto(tasks, row);
+  const mergeProject = (row) => mergeInto(projects, row);
+
+  // small local settings (this device only)
+  const prefs = {
+    get(k, d) { try { const v = localStorage.getItem('driftnote-' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('driftnote-' + k, JSON.stringify(v)); } catch { /* full or blocked */ } },
+  };
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg>';
+  const CHEVRON_SVG = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
 
   let toastTimer = null;
   function toast(text, actionLabel, action, ms = 5000) {
@@ -101,15 +121,48 @@
 
   // ============================================================ list
   let renderQueued = false;
+  let tab = prefs.get('tab', 'reminders') === 'notes' ? 'notes' : 'reminders';
+  let filter = prefs.get('project', ''); // '' = all projects
+
   function renderList() {
     if (renderQueued) return;
     renderQueued = true;
     requestAnimationFrame(() => {
       renderQueued = false;
       if ($('list').hidden) return;
+      renderTabs();
+      renderProjectBar();
+      renderReminders();
+      if (tab === 'notes') renderNotes();
+    });
+  }
+
+  function renderTabs() {
+    const reminders = tab === 'reminders';
+    $('listTitle').textContent = reminders ? 'Reminders' : 'Notes';
+    $('remindersPane').hidden = !reminders;
+    $('notesPane').hidden = reminders;
+    $('fab').setAttribute('aria-label', reminders ? 'New task' : 'New note');
+    document.querySelectorAll('.tab').forEach((b) => {
+      if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+  }
+
+  function setTab(next) {
+    if (next === tab) { window.scrollTo(0, 0); return; }
+    tab = next;
+    prefs.set('tab', tab);
+    window.scrollTo(0, 0);
+    renderList();
+  }
+
+  function renderNotes() {
+    {
       const words = normalize($('search').value).split(/\s+/).filter(Boolean);
       const visible = [...notes.values()]
         .filter((n) => !n.deleted_at)
+        .filter((n) => !filter || n.project_id === filter)
         .filter((n) => !words.length || words.every((w) => normalize(`${n.title}\n${n.content}`).includes(w)))
         .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
       const pinned = visible.filter((n) => n.pinned);
@@ -119,8 +172,143 @@
       $('pinnedHead').hidden = !pinned.length;
       $('othersHead').hidden = !pinned.length || !others.length;
       $('empty').hidden = visible.length > 0;
-      $('empty').textContent = words.length ? 'No matching notes.' : 'No notes yet. Tap + to write one.';
-    });
+      $('empty').textContent = words.length ? 'No matching notes.'
+        : filter ? 'No notes in this project yet.' : 'No notes yet. Tap + to write one.';
+    }
+  }
+
+  // ---- projects: filter bar
+  const activeProjects = () => [...projects.values()].filter((p) => !p.archived_at).sort((a, b) => a.name.localeCompare(b.name));
+
+  function projectTag(id) {
+    const p = id && projects.get(id);
+    if (!p) return null;
+    const tag = el('span', 'ptag');
+    const dot = el('i', 'dot');
+    dot.dataset.color = p.color;
+    tag.append(dot, p.name);
+    return tag;
+  }
+
+  function renderProjectBar() {
+    if (filter && !(projects.get(filter) && !projects.get(filter).archived_at) && projects.size) setFilter('');
+    const chip = (label, value, color) => {
+      const b = el('button', 'chip');
+      b.type = 'button';
+      if (color) { const d = el('i', 'dot'); d.dataset.color = color; b.append(d); }
+      b.append(label);
+      b.setAttribute('aria-pressed', String(filter === value));
+      b.addEventListener('click', () => setFilter(filter === value ? '' : value));
+      return b;
+    };
+    const more = el('button', 'chip');
+    more.type = 'button';
+    more.textContent = projects.size ? '⋯' : '+ Project';
+    more.setAttribute('aria-label', 'Manage projects');
+    more.addEventListener('click', openProjects);
+    $('projectBar').replaceChildren(chip('All', ''), ...activeProjects().map((p) => chip(p.name, p.id, p.color)), more);
+  }
+
+  function setFilter(value) {
+    filter = value;
+    prefs.set('project', value);
+    renderList();
+  }
+
+  // ---- reminders (tasks)
+  const openGroups = new Set(prefs.get('openGroups', []));
+  let today = T.localDate();
+
+  function renderReminders() {
+    today = T.localDate();
+    const all = T.groupTasks(tasks.values(), today);
+    $('tabBadge').hidden = !all.open;
+    $('tabBadge').textContent = all.open > 99 ? '99+' : String(all.open);
+    if (tab !== 'reminders') return;
+
+    const g = T.groupTasks([...tasks.values()].filter((t) => !filter || t.project_id === filter), today);
+    const line = $('todayLine');
+    line.replaceChildren(T.longDate(today) + ' · ');
+    line.append(el('b', '', g.open ? `${g.open} left` : 'Nothing left for today 🎉'));
+
+    const parts = [];
+    const section = (title, list, cls) => {
+      if (!list.length) return;
+      parts.push(el('h2', 'section' + (cls ? ' ' + cls : ''), title), ...list.map(taskRow));
+    };
+    const folded = (key, title, list) => {
+      if (!list.length) return;
+      const open = openGroups.has(key);
+      const h = el('h2', 'section');
+      const b = el('button', 'fold');
+      b.type = 'button';
+      b.setAttribute('aria-expanded', String(open));
+      b.append(el('span', '', `${title} · ${list.length}`));
+      b.insertAdjacentHTML('beforeend', CHEVRON_SVG);
+      b.addEventListener('click', () => {
+        if (openGroups.has(key)) openGroups.delete(key); else openGroups.add(key);
+        prefs.set('openGroups', [...openGroups]);
+        renderList();
+      });
+      h.append(b);
+      parts.push(h);
+      if (open) parts.push(...list.slice(0, 100).map(taskRow));
+    };
+    section('Late', g.late, 'late');
+    section('Today', [...g.today, ...g.doneToday]);
+    folded('upcoming', 'Upcoming', g.upcoming);
+    folded('nodate', 'No date', g.noDate);
+    folded('done', 'Done', g.done);
+    $('taskGroups').replaceChildren(...parts);
+
+    const any = parts.length > 0;
+    $('tasksEmpty').hidden = any;
+    $('tasksEmpty').textContent = filter ? 'No tasks in this project yet. Tap + to add one.' : 'No tasks yet. Tap + to add one.';
+  }
+
+  function taskRow(t) {
+    const row = el('div', 'task' + (t.done_at ? ' done' : ''));
+    row.dataset.id = t.id;
+    const check = el('button', 'check');
+    check.type = 'button';
+    check.setAttribute('role', 'checkbox');
+    check.setAttribute('aria-checked', String(!!t.done_at));
+    check.setAttribute('aria-label', t.done_at ? 'Mark as not done' : 'Mark as done');
+    check.innerHTML = CHECK_SVG;
+    check.addEventListener('click', (e) => { e.stopPropagation(); toggleDone(t.id); });
+    const main = el('div', 'tmain');
+    const title = el('div', 'tt', t.title);
+    row.dir = R.lineDir(t.title) || 'ltr'; // a Hebrew task flips the whole row: circle on the right
+    const meta = el('div', 'tmeta');
+    if (t.due_date && !(t.due_date === today && !t.done_at)) {
+      meta.append(el('span', !t.done_at && t.due_date < today ? 'late' : '', T.dueLabel(t.due_date, today)));
+    }
+    if (!filter) { const tag = projectTag(t.project_id); if (tag) meta.append(tag); }
+    main.append(title, meta);
+    row.append(check, main);
+    row.addEventListener('click', () => openTask(t.id));
+    return row;
+  }
+
+  async function saveTask(id, patch, revertTo) {
+    try {
+      mergeTask(check(await sb.from('tasks').update(patch).eq('id', id).select('*').single()));
+      return true;
+    } catch {
+      if (revertTo) tasks.set(id, revertTo);
+      renderList();
+      toast("Couldn't save the task.");
+      return false;
+    }
+  }
+
+  async function toggleDone(id) {
+    const t = tasks.get(id);
+    if (!t) return;
+    const patch = { done_at: t.done_at ? null : new Date().toISOString() };
+    tasks.set(id, { ...t, ...patch }); // show it right away
+    renderList();
+    await saveTask(id, patch, t);
   }
 
   function card(n) {
@@ -151,6 +339,8 @@
       R.isolateSignedNumbers(c);
       inner.append(c);
     }
+    const tag = !filter && projectTag(n.project_id);
+    if (tag) { tag.dir = R.lineDir(n.title) || R.lineDir(n.content.split('\n').find((l) => l.trim()) || '') || 'ltr'; inner.append(tag); }
     b.append(inner);
     b.addEventListener('click', () => openEditor(n.id));
     return b;
@@ -160,9 +350,13 @@
   async function reload() {
     if (!user) return;
     try {
-      const data = check(await sb.from('notes').select('*'));
-      notes = new Map(data.map((n) => [n.id, n]));
+      const [n, t, p] = await Promise.all(['notes', 'tasks', 'projects'].map((table) => sb.from(table).select('*')));
+      notes = new Map(check(n).map((r) => [r.id, r]));
+      // tasks and projects load on their own, so notes still work if they fail
+      if (!t.error) tasks = new Map(t.data.map((r) => [r.id, r])); else console.warn('tasks load failed', t.error.message);
+      if (!p.error) projects = new Map(p.data.map((r) => [r.id, r])); else console.warn('projects load failed', p.error.message);
       renderList();
+      if (!$('editor').hidden) fillProjectSelect($('noteProject'), editor.project);
       if (editor.id) editorApplyRemote();
     } catch (e) {
       console.warn('reload failed', e.message);
@@ -170,13 +364,15 @@
   }
 
   function onChange(payload) {
+    const map = payload.table === 'tasks' ? tasks : payload.table === 'projects' ? projects : notes;
     if (payload.eventType === 'DELETE') {
-      if (payload.old && payload.old.id) notes.delete(payload.old.id);
+      if (payload.old && payload.old.id) map.delete(payload.old.id);
     } else if (payload.new && payload.new.id) {
-      mergeRow(payload.new);
+      mergeInto(map, payload.new);
     }
     renderList();
-    if (editor.id) editorApplyRemote();
+    if (map === notes && editor.id) editorApplyRemote();
+    if (map === projects && !$('editor').hidden) fillProjectSelect($('noteProject'), editor.project);
   }
 
   async function unsubscribe() {
@@ -198,7 +394,9 @@
     if (data.session) sb.realtime.setAuth(data.session.access_token);
     // No filter: Supabase can't filter DELETE events. RLS still limits rows to mine.
     const ch = sb.channel('driftnote-web')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, onChange);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, onChange);
     channel = ch;
     ch.subscribe((st) => {
       if (ch !== channel || ch.__intentional) return;
@@ -239,6 +437,8 @@
       if (!user) {
         await unsubscribe();
         notes = new Map();
+        tasks = new Map();
+        projects = new Map();
         show('login');
       } else if (changed || event === 'INITIAL_SESSION') {
         if ($('editor').hidden) show('list');
@@ -405,6 +605,7 @@
     creating: null,
     color: 'yellow',
     pinned: false,
+    project: null,
     base: {},
     lastSent: {},
     remote: {},
@@ -435,6 +636,8 @@
     for (const k of NAMES) editor.base[k] = FIELDS[k].read();
     setEditorColor(n ? n.color : window.DriftColors.pickColor(notes.values()));
     setEditorPinned(n ? n.pinned : false);
+    editor.project = n ? (n.project_id || null) : (filter || null);
+    fillProjectSelect($('noteProject'), editor.project);
     $('banner').hidden = true;
     $('format').hidden = true;
     $('formatBtn').setAttribute('aria-expanded', 'false');
@@ -467,6 +670,7 @@
     }
     setEditorColor(n.color);
     setEditorPinned(n.pinned);
+    if ((n.project_id || null) !== editor.project) { editor.project = n.project_id || null; fillProjectSelect($('noteProject'), editor.project); }
     let conflict = false;
     for (const k of NAMES) {
       const f = FIELDS[k];
@@ -509,7 +713,7 @@
       editor.creating = (async () => {
         try {
           const row = check(await sb.from('notes')
-            .insert({ ...all, color: editor.color, pinned: editor.pinned })
+            .insert({ ...all, color: editor.color, pinned: editor.pinned, ...(editor.project ? { project_id: editor.project } : {}) })
             .select('*').single());
           editor.id = row.id;
           editor.base = { ...sent };
@@ -594,6 +798,12 @@
     updateField({ color: c }, () => setEditorColor(prev));
   });
 
+  $('noteProject').addEventListener('change', () => {
+    const prev = editor.project;
+    editor.project = $('noteProject').value || null;
+    updateField({ project_id: editor.project }, () => { editor.project = prev; fillProjectSelect($('noteProject'), prev); });
+  });
+
   $('pinBtn').addEventListener('click', () => {
     const next = !editor.pinned;
     setEditorPinned(next);
@@ -645,8 +855,188 @@
   });
 
   // ============================================================ list events
-  $('fab').addEventListener('click', () => openEditor(null));
+  $('fab').addEventListener('click', () => (tab === 'reminders' ? openTask(null) : openEditor(null)));
   $('search').addEventListener('input', renderList);
+  document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+  // a new day while the app stays open
+  setInterval(() => { if (T.localDate() !== today) renderList(); }, 60000);
+
+  // ============================================================ project picker (note editor + task sheet)
+  function fillProjectSelect(select, current) {
+    const opts = [new Option('No project', '')];
+    for (const p of activeProjects()) opts.push(new Option(p.name, p.id));
+    const cur = current && projects.get(current);
+    if (cur && cur.archived_at) opts.push(new Option(`${cur.name} (archived)`, cur.id));
+    select.replaceChildren(...opts);
+    select.value = cur ? cur.id : '';
+  }
+
+  // ============================================================ task sheet
+  const task = { id: null, due: null };
+  const DUE = { today: () => T.localDate(), tomorrow: () => T.addDays(T.localDate(), 1), week: () => T.addDays(T.localDate(), 7), none: () => null };
+
+  function setDue(due) {
+    task.due = due || null;
+    $('taskDate').value = task.due || '';
+    document.querySelectorAll('#dueChoices button').forEach((b) => b.setAttribute('aria-pressed', String(DUE[b.dataset.due]() === task.due)));
+  }
+  function updateTaskSave() { $('taskSave').disabled = !$('taskTitle').value.trim(); }
+
+  function openTask(id) {
+    const t = id ? tasks.get(id) : null;
+    task.id = t ? t.id : null;
+    $('taskSheetTitle').textContent = t ? 'Task' : 'New task';
+    $('taskTitle').value = t ? t.title : '';
+    R.applyTitleDir($('taskTitle'), $('taskTitle').value);
+    $('taskDetails').value = t ? t.details : '';
+    setDue(t ? t.due_date : T.localDate());
+    fillProjectSelect($('taskProject'), t ? t.project_id : (filter || null));
+    $('taskDelete').hidden = !t;
+    updateTaskSave();
+    $('taskSheet').hidden = false;
+    if (!t) $('taskTitle').focus();
+  }
+  function closeTask() { $('taskSheet').hidden = true; task.id = null; }
+
+  $('taskTitle').addEventListener('input', () => { R.applyTitleDir($('taskTitle'), $('taskTitle').value); updateTaskSave(); });
+  $('taskDate').addEventListener('change', () => setDue($('taskDate').value));
+  $('dueChoices').addEventListener('click', (e) => { const k = e.target.dataset && e.target.dataset.due; if (k) setDue(DUE[k]()); });
+  $('taskCancel').addEventListener('click', closeTask);
+
+  $('taskForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('taskTitle').value.trim();
+    if (!title) return;
+    const fields = { title, details: $('taskDetails').value, due_date: task.due, project_id: $('taskProject').value || null };
+    $('taskSave').disabled = true;
+    try {
+      if (task.id) {
+        const old = tasks.get(task.id) || {};
+        const patch = {};
+        for (const k of Object.keys(fields)) if ((old[k] ?? null) !== (fields[k] ?? null)) patch[k] = fields[k];
+        if (Object.keys(patch).length) mergeTask(check(await sb.from('tasks').update(patch).eq('id', task.id).select('*').single()));
+      } else {
+        mergeTask(check(await sb.from('tasks').insert(fields).select('*').single()));
+      }
+      closeTask();
+      renderList();
+    } catch {
+      toast("Couldn't save the task.");
+    }
+    updateTaskSave();
+  });
+
+  $('taskDelete').addEventListener('click', async () => {
+    const id = task.id;
+    if (!id) return;
+    closeTask();
+    if (!(await saveTask(id, { deleted_at: new Date().toISOString() }))) return;
+    renderList();
+    toast('Task deleted.', 'Undo', async () => { if (await saveTask(id, { deleted_at: null })) renderList(); }, 6000);
+  });
+
+  // ============================================================ projects sheet
+  const projectEdit = { id: null, color: null };
+
+  function setProjectColor(c) {
+    projectEdit.color = c;
+    document.querySelectorAll('#projectColors button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.color === c)));
+  }
+  function unusedProjectColor() {
+    return window.DriftColors.pickColor(activeProjects().map((p) => ({ color: p.color, deleted_at: null })));
+  }
+  function editProject(id) {
+    const p = id ? projects.get(id) : null;
+    projectEdit.id = p ? p.id : null;
+    $('projectFormTitle').textContent = p ? 'Edit project' : 'New project';
+    $('projectName').value = p ? p.name : '';
+    R.applyTitleDir($('projectName'), $('projectName').value);
+    setProjectColor(p ? p.color : unusedProjectColor());
+    $('projectSave').textContent = p ? 'Save' : 'Add project';
+    $('projectEditCancel').hidden = !p;
+    $('projectArchive').hidden = !p;
+    $('projectArchiveHint').hidden = !p;
+    if (p) $('projectName').focus();
+  }
+  function renderProjects() {
+    const row = (p, archived) => {
+      const b = el(archived ? 'div' : 'button', 'prow');
+      const d = el('i', 'dot');
+      d.dataset.color = p.color;
+      const name = el('span', 'name', p.name);
+      R.applyTitleDir(name, p.name);
+      const count = [...tasks.values()].filter((t) => t.project_id === p.id && !t.deleted_at && !t.done_at).length
+        + [...notes.values()].filter((n) => n.project_id === p.id && !n.deleted_at).length;
+      b.append(d, name, el('span', 'hint', count ? String(count) : ''));
+      if (archived) {
+        const r = el('button', 'restore', 'Bring back');
+        r.type = 'button';
+        r.addEventListener('click', () => setArchived(p.id, false));
+        b.append(r);
+      } else {
+        b.type = 'button';
+        b.addEventListener('click', () => editProject(p.id));
+      }
+      return b;
+    };
+    $('projectList').replaceChildren(...activeProjects().map((p) => row(p, false)));
+    const archived = [...projects.values()].filter((p) => p.archived_at).sort((a, b) => a.name.localeCompare(b.name));
+    $('archivedHead').hidden = !archived.length;
+    $('archivedList').replaceChildren(...archived.map((p) => row(p, true)));
+  }
+  function openProjects() {
+    editProject(null);
+    renderProjects();
+    $('projectsSheet').hidden = false;
+  }
+  function closeProjects() { $('projectsSheet').hidden = true; renderList(); }
+  function nameTaken(name, exceptId) {
+    const key = normalize(name.trim());
+    return activeProjects().some((p) => p.id !== exceptId && normalize(p.name.trim()) === key);
+  }
+
+  async function setArchived(id, archive) {
+    const p = projects.get(id);
+    if (!p) return;
+    if (!archive && nameTaken(p.name, id)) { toast(`There's already a project called "${p.name}". Rename one of them first.`); return; }
+    try {
+      mergeProject(check(await sb.from('projects')
+        .update({ archived_at: archive ? new Date().toISOString() : null }).eq('id', id).select('*').single()));
+      if (archive && filter === id) setFilter('');
+      editProject(null);
+      renderProjects();
+      renderList();
+      if (archive) toast('Project archived. Its notes and tasks stay.', 'Undo', () => setArchived(id, false), 6000);
+    } catch {
+      toast("Couldn't change the project.");
+    }
+  }
+
+  $('projectName').addEventListener('input', () => R.applyTitleDir($('projectName'), $('projectName').value));
+  $('projectColors').addEventListener('click', (e) => { const c = e.target.dataset && e.target.dataset.color; if (c) setProjectColor(c); });
+  $('projectEditCancel').addEventListener('click', () => editProject(null));
+  $('projectArchive').addEventListener('click', () => projectEdit.id && setArchived(projectEdit.id, true));
+  $('projectsClose').addEventListener('click', closeProjects);
+  $('projectsSheet').addEventListener('click', (e) => { if (e.target === $('projectsSheet')) closeProjects(); });
+
+  $('projectForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('projectName').value.trim();
+    if (!name) { $('projectName').focus(); return; }
+    if (nameTaken(name, projectEdit.id)) { toast(`There's already a project called "${name}".`); return; }
+    try {
+      if (projectEdit.id) {
+        mergeProject(check(await sb.from('projects').update({ name, color: projectEdit.color }).eq('id', projectEdit.id).select('*').single()));
+      } else {
+        mergeProject(check(await sb.from('projects').insert({ name, color: projectEdit.color }).select('*').single()));
+      }
+      editProject(null);
+      renderProjects();
+      renderList();
+    } catch {
+      toast("Couldn't save the project.");
+    }
+  });
 
   // ============================================================ service worker
   if ('serviceWorker' in navigator) {

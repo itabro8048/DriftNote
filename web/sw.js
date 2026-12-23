@@ -1,6 +1,6 @@
 // DriftNote service worker: network-first for the app's own files, with a cache fallback so it starts offline.
 // Never caches Supabase (API, auth, realtime): only same-origin GET requests are handled.
-const CACHE = 'driftnote-shell-v6';
+const CACHE = 'driftnote-shell-v7';
 const SHELL = [
   './',
   'index.html',
@@ -8,6 +8,7 @@ const SHELL = [
   'app.js',
   'richtext.js',
   'colors.js',
+  'tasks.js',
   'config.js',
   'vendor/supabase.js',
   'manifest.webmanifest',
