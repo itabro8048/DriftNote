@@ -310,6 +310,12 @@ select.field { appearance: none; -webkit-appearance: none; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .choices button { padding: 8px 13px; border-radius: 99px; background: var(--field); font-size: 15px; }
 .choices button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.choices button[hidden] { display: none; }
+.snooze { align-items: center; margin-bottom: 8px; }
+.snooze > span { font-weight: 600; margin-inline-end: 4px; }
+.snooze button { background: #f5c623; color: #1b1b1b; font-weight: 600; }
+.muted.small { font-size: 13px; margin: 2px 2px 0; }
+.tmeta .remind.due { color: var(--danger); font-weight: 600; }
 .plist { display: flex; flex-direction: column; }
 .prow { display: flex; align-items: center; gap: 10px; padding: 11px 2px; border-bottom: 1px solid var(--line); font-size: 17px; text-align: start; width: 100%; }
 .prow .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }

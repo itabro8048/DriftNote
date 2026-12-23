@@ -111,7 +111,60 @@
     return dueLabel(day, today);
   }
 
-  const api = { localDate, addDays, dueLabel, longDate, groupTasks, comingUp, changedSince, ago };
+  // ---------- reminders ----------
+  // A reminder is a moment in time, stored in UTC (an ISO string). Choices are made in this device's local
+  // time, with real Date objects, so the clock change for summer time is handled by the system.
+
+  const at = (base, days, h, m = 0) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + days, h, m).toISOString();
+  const MORNING = 9;   // "tomorrow morning" = 09:00
+  const EVENING = 18;  // "this evening" = 18:00
+
+  /** The quick choices for a reminder, as UTC ISO strings. `evening` is null once it is close to 18:00. */
+  function reminderChoices(now = new Date()) {
+    return {
+      hour: new Date(now.getTime() + 3600e3).toISOString(),
+      evening: now.getHours() * 60 + now.getMinutes() < EVENING * 60 - 30 ? at(now, 0, EVENING) : null,
+      morning: at(now, 1, MORNING),
+    };
+  }
+
+  /** Snooze: 10 minutes, 1 hour, or tomorrow morning. */
+  function snoozeChoices(now = new Date()) {
+    return {
+      m10: new Date(now.getTime() + 600e3).toISOString(),
+      h1: new Date(now.getTime() + 3600e3).toISOString(),
+      morning: at(now, 1, MORNING),
+    };
+  }
+
+  const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+  /** "Today 20:00", "Tomorrow 09:00", "Fri 27 Mar 09:00" (local time). */
+  function reminderLabel(iso, now = new Date()) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const day = dueLabel(localDate(d), localDate(now));
+    return `${day} ${hhmm(d)}`;
+  }
+
+  /** ISO -> the value of an <input type="datetime-local"> ("2026-12-24T09:00"), local time. */
+  function toLocalInput(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return `${localDate(d)}T${hhmm(d)}`;
+  }
+
+  /** <input type="datetime-local"> value -> ISO (UTC), or null. */
+  function fromLocalInput(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || "");
+    if (!m) return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).toISOString();
+  }
+
+  const api = {
+    localDate, addDays, dueLabel, longDate, groupTasks, comingUp, changedSince, ago,
+    reminderChoices, snoozeChoices, reminderLabel, toLocalInput, fromLocalInput,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DriftTasks = api;
 })(typeof window !== 'undefined' ? window : globalThis);

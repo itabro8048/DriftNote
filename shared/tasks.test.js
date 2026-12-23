@@ -102,3 +102,37 @@ test('ago: minutes, hours, then day labels', () => {
   assert.equal(T2.ago('2026-12-23T08:00:00+02:00', now), '4 h ago');
   assert.equal(T2.ago('2026-12-22T20:00:00+02:00', now), 'Yesterday');
 });
+
+test('reminder choices on Israel time, across both summer-time changes', () => {
+  // Thu 26 Mar 2026 20:00 (winter, +02:00): tomorrow morning is Fri 27 Mar 09:00, already summer time (+03:00)
+  const thu = new Date('2026-03-26T20:00:00+02:00');
+  let c = T.reminderChoices(thu);
+  assert.equal(c.morning, '2026-03-27T06:00:00.000Z');
+  assert.equal(c.evening, null); // past 17:30
+  assert.equal(c.hour, '2026-03-26T19:00:00.000Z');
+  // Sat 24 Oct 2026 10:00 (summer): tomorrow morning is Sun 25 Oct 09:00, winter time again (+02:00)
+  c = T.reminderChoices(new Date('2026-10-24T10:00:00+03:00'));
+  assert.equal(c.morning, '2026-10-25T07:00:00.000Z');
+  assert.equal(c.evening, '2026-10-24T15:00:00.000Z'); // 18:00 +03:00
+  // the night the clocks go forward, an hour from 01:30 is 03:30 local (02:xx doesn't exist)
+  const h = T.reminderChoices(new Date('2026-03-27T01:30:00+02:00')).hour;
+  assert.equal(T.reminderLabel(h, new Date('2026-03-27T01:30:00+02:00')), 'Today 03:30');
+});
+
+test('snooze: 10 minutes, 1 hour, tomorrow 09:00', () => {
+  const now = new Date('2026-12-23T23:55:00+02:00');
+  const s = T.snoozeChoices(now);
+  assert.equal(T.reminderLabel(s.m10, now), 'Tomorrow 00:05');
+  assert.equal(T.reminderLabel(s.h1, now), 'Tomorrow 00:55');
+  assert.equal(T.reminderLabel(s.morning, now), 'Tomorrow 09:00');
+});
+
+test('reminder labels and the date-time field', () => {
+  const now = new Date('2026-12-23T09:00:00+02:00');
+  assert.equal(T.reminderLabel('2026-12-23T18:00:00Z', now), 'Today 20:00');
+  assert.equal(T.reminderLabel('2026-03-27T06:00:00Z', now), 'Fri 27 Mar 09:00');
+  assert.equal(T.toLocalInput('2026-03-27T06:00:00Z'), '2026-03-27T09:00');
+  assert.equal(T.fromLocalInput('2026-03-27T09:00'), '2026-03-27T06:00:00.000Z');
+  assert.equal(T.fromLocalInput('2026-03-26T09:00'), '2026-03-26T07:00:00.000Z');
+  assert.equal(T.fromLocalInput(''), null);
+});

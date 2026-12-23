@@ -53,8 +53,8 @@ export function memoryStore(): NotesStore & { rows: NoteRow[] } {
 
 export function memoryTasksStore(): TasksStore & { rows: import('./handler.ts').TaskRow[] } {
   return memoryTable(
-    { title: '', details: '', project_id: null, due_date: null, done_at: null, deleted_at: null },
-    ['title', 'details', 'project_id', 'due_date', 'done_at', 'deleted_at'],
+    { title: '', details: '', project_id: null, due_date: null, done_at: null, deleted_at: null, remind_at: null },
+    ['title', 'details', 'project_id', 'due_date', 'done_at', 'deleted_at', 'remind_at'],
   );
 }
 
