@@ -33,7 +33,7 @@
   <!-- Notes list -->
   <section id="list" class="screen" hidden>
     <header class="topbar">
-      <h1 id="listTitle">Reminders</h1>
+      <h1 id="listTitle">Home</h1>
       <span id="offline" class="pill" hidden>Offline</span>
       <div class="spacer"></div>
       <button id="accountBtn" class="iconbtn" aria-label="Account">
@@ -42,8 +42,21 @@
     </header>
     <div id="projectBar" class="chips" role="toolbar" aria-label="Project filter"></div>
 
+    <!-- Home tab: what's coming up and what's new. The app always opens here. -->
+    <main id="homePane" class="pane">
+      <p id="homeDate" class="todayline"></p>
+      <h2 class="section">New since you last looked</h2>
+      <div id="homeNew"></div>
+      <p id="homeNewEmpty" class="homeempty" hidden>Nothing new.</p>
+      <button id="homeMore" type="button" class="seeall" hidden></button>
+      <h2 class="section">Coming up</h2>
+      <div id="homeTasks"></div>
+      <p id="homeTasksEmpty" class="homeempty" hidden>Nothing due in the next 3 days.</p>
+      <button id="homeAll" type="button" class="seeall">All reminders</button>
+    </main>
+
     <!-- Reminders tab (tasks) -->
-    <main id="remindersPane" class="pane">
+    <main id="remindersPane" class="pane" hidden>
       <p id="todayLine" class="todayline"></p>
       <div id="taskGroups"></div>
       <p id="tasksEmpty" class="empty" hidden></p>
@@ -68,6 +81,10 @@
     </button>
 
     <nav class="tabbar" aria-label="Tabs">
+      <button class="tab" data-tab="home" aria-label="Home">
+        <span class="tabicon"><svg viewBox="0 0 24 24"><path d="M4 11.2L12 4.5l8 6.7M6.5 9.5V19h11V9.5M10 19v-5h4v5"/></svg></span>
+        <span>Home</span>
+      </button>
       <button class="tab" data-tab="reminders" aria-label="Reminders">
         <span class="tabicon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.4"/></svg><span id="tabBadge" class="badge" hidden></span></span>
         <span>Reminders</span>

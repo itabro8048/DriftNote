@@ -71,7 +71,47 @@
     return g;
   }
 
-  const api = { localDate, addDays, dueLabel, longDate, groupTasks };
+  /**
+   * Home: open tasks that are late or due within `days` days (today included), late first,
+   * then by due date. Returns { list (at most `max`), total }.
+   */
+  function comingUp(tasks, today, days = 3, max = 5) {
+    const last = addDays(today, days);
+    const all = [...tasks]
+      .filter((t) => !t.deleted_at && !t.done_at && t.due_date && t.due_date <= last)
+      .sort((a, b) => byDue(a, b) || byCreated(a, b));
+    return { list: all.slice(0, max), total: all.length };
+  }
+
+  /**
+   * Home: notes and tasks created or changed after `since` (an ISO time), newest first.
+   * Items in the Trash are left out. Each comes back as { kind: "note" | "task", row, isNew }.
+   */
+  function changedSince(notes, tasks, since, max = 20) {
+    // compare as times: the database writes "+00:00" and microseconds, browsers write "Z"
+    const t0 = Date.parse(since);
+    const at = (iso) => Date.parse(iso) || 0;
+    const out = [];
+    const add = (kind, r) => { if (!r.deleted_at && at(r.updated_at) > t0) out.push({ kind, row: r, isNew: at(r.created_at) > t0 }); };
+    for (const n of notes) add("note", n);
+    for (const t of tasks) add("task", t);
+    out.sort((a, b) => at(b.row.updated_at) - at(a.row.updated_at));
+    return out.slice(0, max);
+  }
+
+  /** "just now", "5 min ago", "3 h ago", "Yesterday", or "Mon 21 Dec". */
+  function ago(iso, now = new Date()) {
+    const then = new Date(iso);
+    const min = Math.floor((now - then) / 60000);
+    if (min < 1) return "just now";
+    if (min < 60) return `${min} min ago`;
+    const today = localDate(now);
+    const day = localDate(then);
+    if (day === today) return `${Math.floor(min / 60)} h ago`;
+    return dueLabel(day, today);
+  }
+
+  const api = { localDate, addDays, dueLabel, longDate, groupTasks, comingUp, changedSince, ago };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DriftTasks = api;
 })(typeof window !== 'undefined' ? window : globalThis);
