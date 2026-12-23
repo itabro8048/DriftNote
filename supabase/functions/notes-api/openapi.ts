@@ -271,7 +271,7 @@ export function buildOpenApi(baseUrl: string) {
           properties: {
             id: { type: 'string', format: 'uuid' },
             title: { type: 'string' },
-            content: { type: 'string', description: 'Plain text of the note body.' },
+            content: { type: 'string', description: 'Plain text of the note body. Lines starting with "☐ " / "☑ " are checklist items (open / ticked).' },
             has_formatting: { type: 'boolean', description: 'The user added bold, lists or alignment in the apps.' },
             color: { type: 'string', enum: COLORS },
             pinned: { type: 'boolean', description: 'Shown at the top of the iPhone app.' },
@@ -291,7 +291,7 @@ export function buildOpenApi(baseUrl: string) {
             content: {
               type: 'string',
               maxLength: 50000,
-              description: 'Plain text. Replacing it removes formatting the user added in the apps.',
+              description: 'Plain text. "☐ item" / "☑ item" lines show as checkboxes (open / ticked). Replacing it removes formatting the user added in the apps.',
             },
             color: { type: 'string', enum: COLORS },
             pinned: { type: 'boolean' },
