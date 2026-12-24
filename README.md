@@ -2,7 +2,7 @@
 
 Real-time synced sticky notes and reminders: a Windows desktop widget, an iPhone app (PWA), and an API so AI assistants (Claude, Gemini, ChatGPT) can read and edit your notes and tasks. Every change shows up everywhere immediately.
 
-**Features:** rich-text notes (Hebrew and English, bullets, checkboxes), colors, pin, Trash; projects (with archive and Trash) for notes and tasks; a Reminders tab (Late, Today, Upcoming, No date, Done) with due dates and reminder times; reminder notifications on the iPhone and Windows that repeat every 5 minutes (up to 12 times) until the task is done or snoozed; a Home tab on the iPhone with what changed and what's coming up.
+**Features:** rich-text notes (Hebrew and English, bullets, checkboxes), colors, pin, Trash; projects (with archive and Trash) for notes and tasks; a Reminders tab (Late, Today, Upcoming, No date, Done) with due dates and reminder times; reminder notifications on the iPhone and Windows (once per reminder; tapping one shows the Reminders tab); a Home tab on the iPhone with what changed and what's coming up.
 
 | Part | What it is | Where it lives |
 |---|---|---|
@@ -19,7 +19,7 @@ Real-time synced sticky notes and reminders: a Windows desktop widget, an iPhone
 - The PC and iPhone sign in with your email and password. Row Level Security limits every query to your own notes.
 - AI assistants use the `notes-api` function with a private API key (`NOTES_API_KEY`). The function writes as your user (`OWNER_USER_ID`).
 - **Deleting never destroys anything right away.** Notes, tasks and projects go to the Trash (`deleted_at`). Only the PC's Trash view (notes) and the iPhone's project Trash can delete forever. Deleting a project forever keeps its notes and tasks (they just lose the project).
-- **Reminders:** a task's `remind_at` is the time. Every minute the database finds due reminders (`claim_due_reminders()`) and `push-send` sends them to every phone that turned notifications on. It repeats every 5 minutes, up to 12 times, until the task is done, deleted or snoozed (a new `remind_at`). A reminder found more than an hour late is sent once as "Missed reminder". The Windows app sees the same alert through realtime (`remind_sent_at`) and shows a Windows notification, but only while it's running.
+- **Reminders:** a task's `remind_at` is the time. Every minute the database finds due reminders (`claim_due_reminders()`) and `push-send` sends them to every phone that turned notifications on. Each reminder goes off once; reminders due at the same time come as one notification. Snoozing sets a new `remind_at`, which goes off once again. A reminder found more than an hour late is sent as "Missed reminder". The Windows app sees the same alert through realtime (`remind_sent_at`) and shows a Windows notification, but only while it's running.
 - `pinned` is iPhone-only (pinned notes go on top). `on_desktop` is Windows-only (which notes are widgets).
 - Moving or resizing a widget doesn't reorder the iPhone list: `updated_at` only changes when title, content, color, pinned or Trash status change.
 

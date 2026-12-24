@@ -264,9 +264,26 @@
   }
   function alertLine(text) { $('remindHint').hidden = false; $('remindHint').textContent = text; }
 
+  // a reminder notification was clicked: show the Reminders tab (today) and highlight that task
   let pendingTask = null;
   function openPending() {
-    if (pendingTask && openTask(pendingTask)) pendingTask = null;
+    const t = pendingTask && taskById(pendingTask);
+    if (!t) return;
+    pendingTask = null;
+    if (filter && t.project_id !== filter) setFilter('');
+    // if the task is in a folded group (Upcoming, No date, Done), unfold it so the task can be seen
+    const g = T.groupTasks([t], T.localDate());
+    const key = g.upcoming.length ? 'upcoming' : g.noDate.length ? 'nodate' : g.done.length ? 'done' : null;
+    if (key && !openGroups.has(key)) { openGroups.add(key); store.set('openGroups', [...openGroups]); }
+    tab = 'reminders';
+    lastTasksSig = '';
+    render();
+    const row = document.querySelector(`#taskGroups .task[data-id="${CSS.escape(t.id)}"]`);
+    if (row) {
+      row.scrollIntoView({ block: 'center' });
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 2500);
+    }
   }
 
   function card(n) {
@@ -410,7 +427,7 @@
       alertLine("Couldn't delete the task.");
     }
   });
-  api.on('app:openTask', (id) => { tab = 'reminders'; lastTasksSig = ''; render(); pendingTask = id; openPending(); });
+  api.on('app:openTask', (id) => { closeTask(); pendingTask = id; openPending(); });
   $('accountBtn').addEventListener('click', () => {
     const menu = $('accountMenu');
     menu.hidden = !menu.hidden;

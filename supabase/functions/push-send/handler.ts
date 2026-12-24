@@ -26,18 +26,37 @@ export interface DueReminder {
   id: string;
   user_id: string;
   title: string;
-  /** Alerts sent for this reminder, this one included (1..12). */
+  /** Alerts sent for this reminder time (a reminder goes off once; snoozing starts again at 1). */
   remind_count: number;
-  /** Sent after downtime, more than an hour after the reminder time: the only alert. */
+  /** Sent after downtime, more than an hour after the reminder time. */
   late: boolean;
 }
 
-export const MAX_ALERTS = 12;
-
-/** The notification for a task reminder. Tapping it opens the task in the app. */
+/** The notification for a task reminder. Tapping it opens the Reminders tab with that task. */
 export function reminderPayload(r: DueReminder): Payload {
-  const body = r.late ? 'Missed reminder' : r.remind_count <= 1 ? 'Reminder' : `Reminder (${r.remind_count} of ${MAX_ALERTS})`;
-  return { title: r.title, body, url: `./?task=${r.id}`, tag: `driftnote-task-${r.id}` };
+  return { title: r.title, body: r.late ? 'Missed reminder' : 'Reminder', url: `./?task=${r.id}`, tag: `driftnote-task-${r.id}` };
+}
+
+const SHOW_TITLES = 4;
+/** Several reminders due at the same time: one notification listing them. */
+export function groupPayload(list: DueReminder[]): Payload {
+  if (list.length === 1) return reminderPayload(list[0]);
+  const late = list.every((r) => r.late);
+  const lines = list.slice(0, SHOW_TITLES).map((r) => r.title);
+  if (list.length > SHOW_TITLES) lines.push(`and ${list.length - SHOW_TITLES} more`);
+  return {
+    title: `${list.length} ${late ? 'missed reminders' : 'reminders'}`,
+    body: lines.join('\n'),
+    url: `./?task=${list[0].id}`,
+    tag: 'driftnote-reminders',
+  };
+}
+
+/** One message per user: their reminders from this run, together. */
+function groupByUser(list: DueReminder[]): { user_id: string; payload: Payload }[] {
+  const byUser = new Map<string, DueReminder[]>();
+  for (const r of list) byUser.set(r.user_id, [...(byUser.get(r.user_id) || []), r]);
+  return [...byUser].map(([user_id, rs]) => ({ user_id, payload: groupPayload(rs) }));
 }
 
 export interface Payload {
@@ -85,7 +104,7 @@ export function createPushHandler(opts: { store: PushStore; send: Sender; cronSe
     const reminders = await store.claimDueReminders();
     const messages: { user_id: string; payload: Payload }[] = [
       ...tests.map((t) => ({ user_id: t.user_id, payload: TEST_PAYLOAD })),
-      ...reminders.map((r) => ({ user_id: r.user_id, payload: reminderPayload(r) })),
+      ...groupByUser(reminders),
     ];
     let sent = 0;
     let failed = 0;

@@ -328,7 +328,7 @@ export function buildOpenApi(baseUrl: string) {
             done: { type: 'boolean', description: 'true = done, false = open.' },
             remind_at: {
               type: 'string',
-              description: 'Phone reminder at this date and time, with the user\'s UTC offset (2026-12-24T09:00:00+02:00). Repeats every 5 min (max 12) until done. "" = none.',
+              description: 'Phone reminder at this date and time, with the user\'s UTC offset (2026-12-24T09:00:00+02:00). Goes off once. "" = none.',
             },
           },
           additionalProperties: false,
