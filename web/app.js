@@ -400,7 +400,8 @@
 
   // ============================================================ opening a task from a reminder
   // A reminder notification opens ./?task=<id> (or, if the app is already open, the service worker
-  // sends it a message). The task opens once the tasks have loaded, with Snooze on top.
+  // sends it a message). Once the tasks have loaded it shows the Reminders tab (what's on today) and
+  // briefly highlights that task; tapping the task opens it, with Snooze on top.
   let pendingTask = new URLSearchParams(location.search).get('task');
   if (pendingTask) history.replaceState(null, '', location.pathname);
   function openPendingTask() {
@@ -409,7 +410,25 @@
     pendingTask = null;
     if (!$('editor').hidden) return; // writing a note: don't pull it away
     $('projectsSheet').hidden = true;
-    openTask(id);
+    hiddenAt = 0; // the app is coming back for this reminder: no "back after a while" jump to Home
+    const t = tasks.get(id);
+    if (filter && t.project_id !== filter) { filter = ''; prefs.set('project', ''); }
+    // if the task is in a folded group (Upcoming, No date, Done), unfold it so the task can be seen
+    const g = T.groupTasks([t], T.localDate());
+    const key = g.upcoming.length ? 'upcoming' : g.noDate.length ? 'nodate' : g.done.length ? 'done' : null;
+    if (key && !openGroups.has(key)) { openGroups.add(key); prefs.set('openGroups', [...openGroups]); }
+    tab = 'reminders';
+    window.scrollTo(0, 0);
+    renderList();
+    requestAnimationFrame(() => flashTask(id)); // renderList draws on the next frame
+  }
+  function flashTask(id) {
+    const row = document.querySelector(`#remindersPane .task[data-id="${CSS.escape(id)}"]`);
+    if (row) {
+      row.scrollIntoView({ block: 'center' });
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 2500);
+    }
   }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (e) => {

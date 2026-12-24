@@ -329,3 +329,7 @@ select.field { appearance: none; -webkit-appearance: none; }
 .swatches button { width: 34px; height: 34px; border-radius: 50%; background: var(--strong); position: relative; flex: none; }
 .swatches button[data-color="charcoal"] { background: #4a4a4a; }
 .swatches button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+
+/* the task a reminder notification was about, for a moment */
+.task.flash { animation: flash 2.4s ease-out; }
+@keyframes flash { 0%, 40% { box-shadow: 0 0 0 2.5px #f5c623; } 100% { box-shadow: 0 1px 2px rgba(0, 0, 0, .06); } }
