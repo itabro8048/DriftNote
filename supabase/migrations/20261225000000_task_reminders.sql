@@ -7,6 +7,7 @@
 --
 -- Rules:
 --   * An alert repeats every 5 minutes, at most 12 times, until the task is done or in the Trash.
+--     (Changed by 20261226000000_single_reminder.sql: now one alert only.)
 --   * Changing remind_at (a new time, or a snooze) starts again from the new time.
 --   * After downtime longer than the repeat window, one late alert is sent, then it stops.
 --   * Sending only touches the internal columns, so it never changes updated_at.

@@ -1,7 +1,7 @@
 // Run with: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPushHandler, reminderPayload, type DueReminder, type Payload, type PushStore, type Sender, type Subscription } from './handler.ts';
+import { createPushHandler, reminderPayload, groupPayload, type DueReminder, type Payload, type PushStore, type Sender, type Subscription } from './handler.ts';
 
 const SECRET = 's'.repeat(64);
 
@@ -77,11 +77,22 @@ test('push-send sends task reminders to the owner\'s devices; tapping opens the 
   assert.deepEqual(payloads.at(-1), { title: 'Call mum', body: 'Reminder', url: './?task=task-1', tag: 'driftnote-task-task-1' });
 });
 
-test('reminder text: first, repeats, and the late one', () => {
+test('reminder text: on time and the late one', () => {
   const base = { id: 'x', user_id: 'u', title: 'T' };
   assert.equal(reminderPayload({ ...base, remind_count: 1, late: false }).body, 'Reminder');
-  assert.equal(reminderPayload({ ...base, remind_count: 3, late: false }).body, 'Reminder (3 of 12)');
   assert.equal(reminderPayload({ ...base, remind_count: 1, late: true }).body, 'Missed reminder');
+});
+
+test('reminders due together come as one notification per person', async () => {
+  const rs: DueReminder[] = ['A', 'B', 'C', 'D', 'E', 'F'].map((t, i) => ({ id: 't' + i, user_id: 'u2', title: t, remind_count: 1, late: false }));
+  const { call, payloads } = setup(() => 201, rs.map((r) => ({ ...r })));
+  const out = await (await call(SECRET)).json();
+  assert.equal(out.reminders, 6);
+  const mine = payloads.filter((p) => p.tag.startsWith('driftnote-rem') || p.tag.startsWith('driftnote-task'));
+  assert.equal(mine.length, 1);
+  assert.deepEqual(mine[0], { title: '6 reminders', body: 'A\nB\nC\nD\nand 2 more', url: './?task=t0', tag: 'driftnote-reminders' });
+  assert.equal(groupPayload(rs.slice(0, 2).map((r) => ({ ...r, late: true }))).title, '2 missed reminders');
+  assert.deepEqual(groupPayload(rs.slice(0, 1)), reminderPayload(rs[0]));
 });
 
 test('an expired device is not tried again for the next message in the same run', async () => {

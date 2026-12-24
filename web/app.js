@@ -1008,7 +1008,7 @@
     if (!task.remind) { hint.hidden = true; return; }
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
     hint.textContent = perm === 'granted'
-      ? `Reminds you ${T.reminderLabel(task.remind)}, then every 5 minutes (up to 12 times) until it's done. Silent mode and Focus can hide or mute it.`
+      ? `Reminds you once, ${T.reminderLabel(task.remind)}. Silent mode and Focus can hide or mute it.`
       : 'Notifications are off on this device: turn them on in Account (top right) to get this reminder.';
     hint.hidden = false;
   }

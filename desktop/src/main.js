@@ -310,27 +310,58 @@ app.on('before-quit', (e) => {
 });
 
 // ---------------------------------------------------------------- reminders as Windows notifications
-const MAX_ALERTS = 12;
-const alerts = new Map(); // task id -> Notification (kept so clicks keep working and it can be closed)
+// Each reminder goes off once. Reminders arriving together (within a moment) share one notification.
+const GROUP_MS = 1500;
+const SHOW_TITLES = 4;
+const alerts = new Map(); // task id -> { n: Notification, ids: Set } (kept so clicks keep working and it can be closed)
+let pendingAlerts = [];
+let alertTimer = null;
 
-ipcMain.on('hub:alert', (event, { id, title, count, late }) => {
+ipcMain.on('hub:alert', (event, { id, title, late }) => {
   if (!hub || event.sender !== hub.webContents || !Notification.isSupported()) return;
-  const body = late ? 'Missed reminder' : count <= 1 ? 'Reminder' : `Reminder (${count} of ${MAX_ALERTS})`;
-  const old = alerts.get(id);
-  if (old) old.close();
-  const n = new Notification({ title: String(title || 'DriftNote').slice(0, 200), body, icon: ICON, timeoutType: 'never' });
-  n.on('click', () => openTaskInManager(id));
-  n.on('close', () => { if (alerts.get(id) === n) alerts.delete(id); });
-  alerts.set(id, n);
-  n.show();
-  console.log(`[alert] ${id} ${body}`);
+  pendingAlerts = pendingAlerts.filter((a) => a.id !== id);
+  pendingAlerts.push({ id, title: String(title || 'DriftNote').slice(0, 200), late: !!late });
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(showAlerts, GROUP_MS);
 });
+
+function showAlerts() {
+  const list = pendingAlerts;
+  pendingAlerts = [];
+  if (!list.length) return;
+  let title, body;
+  if (list.length === 1) {
+    title = list[0].title;
+    body = list[0].late ? 'Missed reminder' : 'Reminder';
+  } else {
+    title = `${list.length} ${list.every((a) => a.late) ? 'missed reminders' : 'reminders'}`;
+    const lines = list.slice(0, SHOW_TITLES).map((a) => a.title);
+    if (list.length > SHOW_TITLES) lines.push(`and ${list.length - SHOW_TITLES} more`);
+    body = lines.join('\n');
+  }
+  for (const a of list) closeAlert(a.id);
+  const entry = { n: new Notification({ title, body, icon: ICON, timeoutType: 'never' }), ids: new Set(list.map((a) => a.id)) };
+  entry.n.on('click', () => openTaskInManager(list[0].id));
+  entry.n.on('close', () => { for (const id of entry.ids) if (alerts.get(id) === entry) alerts.delete(id); });
+  for (const id of entry.ids) alerts.set(id, entry);
+  entry.n.show();
+  console.log(`[alert] ${[...entry.ids].join(',')} ${title} / ${body.replace(/\n/g, ' | ')}`);
+}
+
+/** The task is done, deleted or has a new time: take it off its notification (closed when none are left). */
+function closeAlert(id) {
+  const entry = alerts.get(id);
+  if (!entry) return false;
+  alerts.delete(id);
+  entry.ids.delete(id);
+  if (!entry.ids.size) entry.n.close();
+  return true;
+}
 
 ipcMain.on('hub:alertClear', (event, { id }) => {
   if (!hub || event.sender !== hub.webContents) return;
-  const n = alerts.get(id);
-  if (n) { alerts.delete(id); n.close(); }
-  console.log(`[alert-clear] ${id}`);
+  pendingAlerts = pendingAlerts.filter((a) => a.id !== id);
+  if (closeAlert(id)) console.log(`[alert-clear] ${id}`);
 });
 
 function openTaskInManager(id) {

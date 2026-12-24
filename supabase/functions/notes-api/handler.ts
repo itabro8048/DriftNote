@@ -756,7 +756,7 @@ const taskProps = {
     type: 'string',
     description:
       'Optional reminder: a phone notification at this date and time, with the user\'s UTC offset ' +
-      '(e.g. 2026-12-24T09:00:00+02:00). It repeats every 5 minutes (up to 12 times) until the task is done. "" = no reminder.',
+      '(e.g. 2026-12-24T09:00:00+02:00). It goes off once (Windows too); reminders at the same time come as one notification. "" = no reminder.',
   },
 };
 
