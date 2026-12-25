@@ -1,76 +1,105 @@
-// Draws the DriftNote icon (a yellow sticky note with a folded corner) and writes:
-//   desktop/build/icon.ico (16-256 px), desktop/assets/tray.png, web/icons/*.png
-// No dependencies: a tiny rasterizer with 4x4 supersampling and a PNG encoder (node:zlib).
-import { deflateSync } from 'node:zlib';
-import { mkdirSync, writeFileSync } from 'node:fs';
+// Makes every DriftNote icon (a folded paper sail on teal) from the pictures in scripts/icon-source/:
+//   icon.png           the icon, square and full-bleed
+//   icon-maskable.png  the same picture with more teal around it, so a round mask can't cut the sail
+// Writes desktop/build/icon.* (the .ico holds 16-256 px), desktop/assets/*.png and web/icons/*.png.
+// To change the icon, replace the two pictures and run `npm run icons`.
+// No dependencies: a tiny PNG reader and writer (node:zlib) and an area-averaging resizer.
+import { deflateSync, inflateSync } from 'node:zlib';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-const PAPER = [255, 224, 102];
-const BAND = [245, 196, 54];
-const FOLD = [214, 166, 30];
-const LINE = [150, 120, 40];
-const BG = [43, 45, 66];
-
-/**
- * Returns the RGBA color at (x, y) in unit coordinates [0,1] for the note shape,
- * or null for transparent. `pad` shrinks the note inside the square (for maskable/opaque icons).
- */
-function shade(x, y, { pad, small }) {
-  const s = 1 - 2 * pad;
-  const u = (x - pad) / s;
-  const v = (y - pad) / s;
-  if (u < 0.08 || u > 0.92 || v < 0.08 || v > 0.92) return null;
-  // rounded corners (except bottom-right, which is folded)
-  const r = 0.1;
-  const corners = [
-    [0.08 + r, 0.08 + r, u < 0.08 + r && v < 0.08 + r],
-    [0.92 - r, 0.08 + r, u > 0.92 - r && v < 0.08 + r],
-    [0.08 + r, 0.92 - r, u < 0.08 + r && v > 0.92 - r],
-  ];
-  for (const [cx, cy, inCorner] of corners) {
-    if (inCorner && (u - cx) ** 2 + (v - cy) ** 2 > r * r) return null;
+/** Decodes a square 8-bit RGB or RGBA PNG (not interlaced) to { size, px } with RGB floats. */
+function readPng(rel) {
+  const buf = readFileSync(join(root, rel));
+  let size = 0, bpp = 0;
+  const idat = [];
+  for (let p = 8; p < buf.length;) {
+    const len = buf.readUInt32BE(p);
+    const type = buf.toString('ascii', p + 4, p + 8);
+    const data = buf.subarray(p + 8, p + 8 + len);
+    if (type === 'IHDR') {
+      size = data.readUInt32BE(0);
+      bpp = { 2: 3, 6: 4 }[data[9]];
+      if (data.readUInt32BE(4) !== size || data[8] !== 8 || !bpp || data[12] !== 0) {
+        throw new Error(`${rel}: expected a square 8-bit RGB or RGBA PNG without interlacing`);
+      }
+    } else if (type === 'IDAT') idat.push(data);
+    p += len + 12;
   }
-  // folded corner: everything past the diagonal cut is transparent; the triangle
-  // between the cut and the corner's mirror image is the folded-over flap.
-  const f = 0.26;
-  const fold0 = 0.92 - f;
-  if (u + v > 1.84 - f) return null;
-  if (u >= fold0 && v >= fold0) return FOLD;
-  if (v < 0.24) return BAND;
-  if (!small) {
-    for (const ly of [0.4, 0.54, 0.68]) {
-      const end = ly === 0.68 ? 0.55 : 0.78;
-      if (Math.abs(v - ly) < 0.025 && u > 0.2 && u < end) return LINE;
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = size * bpp;
+  const out = new Uint8Array(size * stride);
+  for (let y = 0; y < size; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let i = 0; i < stride; i++) {
+      const left = i >= bpp ? out[y * stride + i - bpp] : 0;
+      const up = y ? out[(y - 1) * stride + i] : 0;
+      const upLeft = y && i >= bpp ? out[(y - 1) * stride + i - bpp] : 0;
+      let predicted = 0;
+      if (filter === 1) predicted = left;
+      else if (filter === 2) predicted = up;
+      else if (filter === 3) predicted = (left + up) >> 1;
+      else if (filter === 4) {
+        const e = left + up - upLeft;
+        const dl = Math.abs(e - left), du = Math.abs(e - up), dul = Math.abs(e - upLeft);
+        predicted = dl <= du && dl <= dul ? left : du <= dul ? up : upLeft;
+      }
+      out[y * stride + i] = raw[y * (stride + 1) + 1 + i] + predicted;
     }
   }
-  return PAPER;
+  const px = new Float32Array(size * size * 3);
+  for (let i = 0; i < size * size; i++) for (let c = 0; c < 3; c++) px[i * 3 + c] = out[i * bpp + c];
+  return { size, px };
 }
 
-function render(size, { pad = 0, background = null } = {}) {
+/** How much of each source pixel falls inside each target pixel: [[index, weight], ...] per target pixel. */
+function spans(from, to) {
+  const scale = from / to;
+  return Array.from({ length: to }, (_, t) => {
+    const a = t * scale, b = (t + 1) * scale;
+    const list = [];
+    for (let i = Math.floor(a); i < Math.min(from, Math.ceil(b)); i++) {
+      const w = (Math.min(b, i + 1) - Math.max(a, i)) / scale;
+      if (w > 1e-9) list.push([i, w]);
+    }
+    return list;
+  });
+}
+
+/** Share of the pixel at (x, y) that is inside a full square with rounded corners (4x4 samples). */
+function roundedAlpha(x, y, size, radius) {
   const SS = 4;
+  let inside = 0;
+  for (let sy = 0; sy < SS; sy++) {
+    for (let sx = 0; sx < SS; sx++) {
+      const u = (x + (sx + 0.5) / SS) / size, v = (y + (sy + 0.5) / SS) / size;
+      const dx = Math.max(radius - u, u - (1 - radius), 0);
+      const dy = Math.max(radius - v, v - (1 - radius), 0);
+      if (dx * dx + dy * dy <= radius * radius) inside++;
+    }
+  }
+  return inside / (SS * SS);
+}
+
+/** Shrinks a source picture to size x size RGBA by area averaging. `radius` (0 to 0.5) rounds the corners. */
+function render(src, size, { radius = 0 } = {}) {
+  const map = spans(src.size, size);
   const px = new Uint8Array(size * size * 4);
-  const small = size <= 24;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let r = 0, g = 0, b = 0, a = 0;
-      for (let sy = 0; sy < SS; sy++) {
-        for (let sx = 0; sx < SS; sx++) {
-          const c = shade((x + (sx + 0.5) / SS) / size, (y + (sy + 0.5) / SS) / size, { pad, small });
-          const col = c ?? background;
-          if (col) { r += col[0]; g += col[1]; b += col[2]; a += 255; }
+      const sum = [0, 0, 0];
+      for (const [sy, wy] of map[y]) {
+        for (const [sx, wx] of map[x]) {
+          const i = (sy * src.size + sx) * 3;
+          for (let c = 0; c < 3; c++) sum[c] += src.px[i + c] * wx * wy;
         }
       }
-      const n = SS * SS;
       const i = (y * size + x) * 4;
-      // premultiplied average -> straight alpha
-      const alpha = a / n;
-      px[i] = alpha ? Math.round((r / n) * (255 / alpha)) : 0;
-      px[i + 1] = alpha ? Math.round((g / n) * (255 / alpha)) : 0;
-      px[i + 2] = alpha ? Math.round((b / n) * (255 / alpha)) : 0;
-      px[i + 3] = Math.round(alpha);
+      for (let c = 0; c < 3; c++) px[i + c] = Math.round(sum[c]);
+      px[i + 3] = radius ? Math.round(255 * roundedAlpha(x, y, size, radius)) : 255;
     }
   }
   return px;
@@ -137,13 +166,19 @@ function write(rel, data) {
   console.log(`${rel} (${data.length} bytes)`);
 }
 
+const icon = readPng('scripts/icon-source/icon.png');
+const maskable = readPng('scripts/icon-source/icon-maskable.png');
+// Windows and browsers show the file as it is, so its corners are rounded here.
+const rounded = (size) => png(size, render(icon, size, { radius: 0.2 }));
+
 const icoSizes = [16, 24, 32, 48, 64, 128, 256];
-write('desktop/build/icon.ico', ico(icoSizes.map((size) => ({ size, data: png(size, render(size)) }))));
-write('desktop/build/icon.png', png(512, render(512)));
-write('desktop/assets/tray.png', png(32, render(32)));
-write('desktop/assets/tray@2x.png', png(64, render(64)));
-write('desktop/assets/icon.png', png(256, render(256)));
-write('web/icons/icon-192.png', png(192, render(192)));
-write('web/icons/icon-512.png', png(512, render(512)));
-write('web/icons/maskable-512.png', png(512, render(512, { pad: 0.12, background: BG })));
-write('web/icons/apple-touch-icon.png', png(180, render(180, { pad: 0.06, background: BG })));
+write('desktop/build/icon.ico', ico(icoSizes.map((size) => ({ size, data: rounded(size) }))));
+write('desktop/build/icon.png', rounded(512));
+write('desktop/assets/tray.png', rounded(32));
+write('desktop/assets/tray@2x.png', rounded(64));
+write('desktop/assets/icon.png', rounded(256));
+write('web/icons/icon-192.png', rounded(192));
+write('web/icons/icon-512.png', rounded(512));
+// iOS and Android cut these to their own shape, so they fill the whole square.
+write('web/icons/maskable-512.png', png(512, render(maskable, 512)));
+write('web/icons/apple-touch-icon.png', png(180, render(icon, 180)));
