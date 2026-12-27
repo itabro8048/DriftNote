@@ -150,7 +150,7 @@ header { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 12px;
 .task.done .check { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
 .task.done .check svg { opacity: 1; }
 .tmain { flex: 1; min-width: 0; }
-.tt { font-size: 14px; overflow-wrap: anywhere; text-align: start; }
+.tt { font-size: 14px; overflow-wrap: anywhere; text-align: left; }
 .task.done .tt { text-decoration: line-through; color: var(--muted); }
 .tmeta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--muted); margin-top: 2px; }
 .tmeta:empty { display: none; }
