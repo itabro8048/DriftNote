@@ -179,7 +179,7 @@
     const main = el('div', 'tmain');
     const meta = el('div', 'tmeta');
     const remindSameDay = t.remind_at && !t.done_at && T.localDate(new Date(t.remind_at)) === t.due_date;
-    if (t.due_date && !(t.due_date === today && !t.done_at) && !remindSameDay) {
+    if (t.due_date && t.due_date !== today && !remindSameDay) {
       meta.append(el('span', !t.done_at && t.due_date < today ? 'late' : '', T.dueLabel(t.due_date, today)));
     }
     if (t.remind_at && !t.done_at) {

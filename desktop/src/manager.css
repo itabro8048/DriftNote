@@ -1,20 +1,20 @@
 /* DriftNote "All notes" window — follows the Windows light/dark theme, like Sticky Notes' notes list. */
 :root {
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --bg: #f3f3f3; --card: #ffffff; --card-hover: #fafafa; --ink: #1b1b1b; --muted: #616161;
-  --line: rgba(0, 0, 0, .08); --field: #ffffff; --field-line: rgba(0, 0, 0, .12);
+  --bg: #f4f3f0; --card: #ffffff; --card-hover: #fbfaf8; --ink: #1d1d1f; --muted: #6f6d68;
+  --line: rgba(0, 0, 0, .075); --field: #ffffff; --field-line: rgba(0, 0, 0, .1);
   --hover: rgba(0, 0, 0, .05); --accent: #1b1b1b; --accent-ink: #fff;
   --ok: #0f7b0f; --warn: #9d5d00; --bad: #c42b1c;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 2px 6px rgba(0, 0, 0, .04);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 0 0 1px rgba(0, 0, 0, .035);
   font-family: var(--font); font-size: 14px; color: var(--ink);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #202020; --card: #2b2b2b; --card-hover: #323232; --ink: #f1f1f1; --muted: #a8a8a8;
+    --bg: #1a1a1a; --card: #262626; --card-hover: #2d2d2d; --ink: #ededed; --muted: #a0a0a0;
     --line: rgba(255, 255, 255, .07); --field: #2b2b2b; --field-line: rgba(255, 255, 255, .1);
     --hover: rgba(255, 255, 255, .06); --accent: #f1f1f1; --accent-ink: #1b1b1b;
     --ok: #6ccb5f; --warn: #fce100; --bad: #ff99a4;
-    --shadow: none;
+    --shadow: 0 0 0 1px rgba(255, 255, 255, .04);
   }
 }
 * { box-sizing: border-box; scrollbar-width: none; }
@@ -78,7 +78,8 @@ header { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 12px;
 #list { list-style: none; margin: 0; padding: 12px 16px 18px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .card {
   position: relative; background: var(--card); border-radius: 6px; box-shadow: var(--shadow);
-  border-top: 4px solid var(--c); overflow: hidden; transition: background .12s;
+  overflow: hidden; transition: background .12s;
+  border-inline-start: 4px solid var(--c); border-radius: 8px;
 }
 .card:hover { background: var(--card-hover); }
 .card .open { display: block; width: 100%; text-align: start; padding: 9px 12px 10px; }
@@ -130,12 +131,18 @@ header { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 12px;
 #quickAdd input { width: 100%; }
 .todayline { margin: 10px 2px 2px; color: var(--muted); }
 .todayline b { color: var(--ink); }
-.section { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 2px 6px; font-weight: 600; }
+.section { font-size: 13px; color: var(--muted); margin: 16px 2px 6px; font-weight: 600; }
 .section.late { color: var(--bad); }
 .fold { display: inline-flex; gap: 4px; align-items: center; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; }
 .fold::after { content: "›"; font-size: 14px; transition: transform .15s; }
 .fold[aria-expanded="true"]::after { transform: rotate(90deg); }
-.task { display: flex; gap: 10px; align-items: flex-start; background: var(--card); border-radius: 6px; box-shadow: var(--shadow); padding: 8px 10px; margin-bottom: 6px; cursor: pointer; }
+/* rows in a section form one rounded group with thin dividers */
+.task { position: relative; display: flex; gap: 10px; align-items: flex-start; background: var(--card); padding: 9px 12px; cursor: pointer; }
+.task::after { content: ""; position: absolute; bottom: 0; left: 12px; right: 12px; height: 1px; background: var(--line); }
+.task:first-child, :not(.task) + .task { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+.task:last-child, .task:has(+ :not(.task)) { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
+.task:last-child::after, .task:has(+ :not(.task))::after { display: none; }
+#taskGroups { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .04)); }
 .task:hover { background: var(--card-hover); }
 .check { width: 20px; height: 20px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.6px var(--muted); display: grid; place-items: center; margin-top: 1px; }
 .check:hover { box-shadow: inset 0 0 0 1.6px var(--ink); }
@@ -170,4 +177,17 @@ header { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 12px;
 .panelfoot .danger.armed { background: var(--bad); border-color: var(--bad); color: #fff; }
 .card .ptag { padding: 0 12px 2px 0; margin-top: 4px; }
 .task.flash { animation: flash 2.4s ease-out; }
-@keyframes flash { 0%, 40% { box-shadow: 0 0 0 2.5px #f5c623; } 100% { box-shadow: var(--shadow); } }
+@keyframes flash { 0%, 40% { box-shadow: inset 0 0 0 2px #f5c623; } 100% { box-shadow: inset 0 0 0 0 transparent; } }
+
+/* checklists in note previews (were shown as bullets) */
+.card .b ul[data-type="checklist"] { list-style: none; }
+.card .b ul[data-type="checklist"] > li { position: relative; margin-inline-start: 0; padding-inline-start: 22px; }
+.card .b ul[data-type="checklist"] > li::before {
+  content: ''; position: absolute; inset-inline-start: 0; top: calc(.725em - 7px); width: 14px; height: 14px; box-sizing: border-box;
+  border-radius: 4px; border: 1.5px solid currentColor; opacity: .6;
+}
+.card .b ul[data-type="checklist"] > li[data-checked="true"] { text-decoration: line-through; opacity: .55; }
+.card .b ul[data-type="checklist"] > li[data-checked="true"]::before {
+  content: "\2713"; opacity: 1; display: grid; place-items: center; font-weight: 800; font-size: 10px; line-height: 1;
+  background: var(--ink); color: var(--card); border-color: var(--ink);
+}

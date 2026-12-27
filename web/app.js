@@ -296,7 +296,7 @@
   function newRow({ kind, row, isNew }) {
     const b = el('button', 'newrow');
     b.type = 'button';
-    const icon = el('span', 'nicon ' + kind);
+    const icon = el('span', 'nicon n' + kind + (kind === 'task' && row.done_at ? ' done' : ''));
     if (kind === 'note') icon.dataset.color = row.color;
     const main = el('div', 'tmain');
     const firstLine = kind === 'note' ? (row.content || '').split('\n').find((l) => l.trim()) || '' : '';
@@ -328,7 +328,7 @@
     row.dir = R.lineDir(t.title) || 'ltr'; // a Hebrew task flips the whole row: circle on the right
     const meta = el('div', 'tmeta');
     const remindSameDay = t.remind_at && !t.done_at && T.localDate(new Date(t.remind_at)) === t.due_date;
-    if (t.due_date && !(t.due_date === today && !t.done_at) && !remindSameDay) {
+    if (t.due_date && t.due_date !== today && !remindSameDay) {
       meta.append(el('span', !t.done_at && t.due_date < today ? 'late' : '', T.dueLabel(t.due_date, today)));
     }
     if (t.remind_at && !t.done_at) {
@@ -371,7 +371,7 @@
       const banner = document.createElement('div');
       banner.className = 'pinbanner';
       banner.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5zM12 14v6"/></svg>';
-      banner.append('Pinned');
+      banner.setAttribute('aria-label', 'Pinned');
       b.append(banner);
     }
     const inner = document.createElement('div');
