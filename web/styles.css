@@ -292,7 +292,7 @@ h1 { font-size: 30px; font-weight: 700; margin: 0; letter-spacing: -.025em; }
 .task.done .check { background: var(--accent); box-shadow: none; color: var(--accent-ink); }
 .task.done .check svg { opacity: 1; }
 .tmain { flex: 1; min-width: 0; }
-.tt { font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; text-align: start; }
+.tt { font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; text-align: left; }
 .task.done .tt { text-decoration: line-through; color: var(--muted); }
 .tmeta { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 2px; font-size: 13.5px; color: var(--muted); }
 .tmeta:empty { display: none; }

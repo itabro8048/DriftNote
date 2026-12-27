@@ -166,7 +166,7 @@
   function taskRow(t, today) {
     const row = el('div', 'task' + (t.done_at ? ' done' : ''));
     row.dataset.id = t.id;
-    row.dir = R.lineDir(t.title) || 'ltr';
+
     const check = el('button', 'check');
     check.type = 'button';
     check.title = t.done_at ? 'Mark as not done' : 'Mark as done';
@@ -188,7 +188,9 @@
     }
     const tag = projectTag(t.project_id);
     if (tag) meta.append(tag);
-    main.append(el('div', 'tt', t.title), meta);
+    const tt = el('div', 'tt', t.title);
+    tt.dir = 'auto'; // the circle stays on the left for Hebrew too
+    main.append(tt, meta);
     row.append(check, main);
     row.addEventListener('click', () => openTask(t.id));
     return row;

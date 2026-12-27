@@ -302,7 +302,7 @@
     const firstLine = kind === 'note' ? (row.content || '').split('\n').find((l) => l.trim()) || '' : '';
     const title = kind === 'note' ? row.title || firstLine || 'Untitled note' : row.title;
     const tt = el('div', 'tt', title);
-    b.dir = R.lineDir(title) || 'ltr';
+    tt.dir = 'auto'; // Hebrew reads right-to-left, but the icon stays on the left like every other row
     const meta = el('div', 'tmeta');
     const what = kind === 'note' ? (isNew ? 'New note' : 'Changed note') : row.done_at ? 'Task done' : isNew ? 'New task' : 'Changed task';
     meta.append(el('span', '', `${what} · ${T.ago(row.updated_at)}`));
@@ -325,7 +325,7 @@
     check.addEventListener('click', (e) => { e.stopPropagation(); toggleDone(t.id); });
     const main = el('div', 'tmain');
     const title = el('div', 'tt', t.title);
-    row.dir = R.lineDir(t.title) || 'ltr'; // a Hebrew task flips the whole row: circle on the right
+    title.dir = 'auto'; // Hebrew reads right-to-left, but the circle stays on the left like every other task
     const meta = el('div', 'tmeta');
     const remindSameDay = t.remind_at && !t.done_at && T.localDate(new Date(t.remind_at)) === t.due_date;
     if (t.due_date && t.due_date !== today && !remindSameDay) {
