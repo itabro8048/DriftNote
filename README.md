@@ -11,7 +11,7 @@ Real-time synced sticky notes and reminders: a Windows desktop widget, an iPhone
 | Notifications | Edge Function `push-send`, called every minute by `pg_cron`: Web Push to the iPhone; Windows shows the same alerts | `supabase/functions/push-send/` |
 | Windows app | Electron: one floating window per desktop note, a tray icon, an "All notes" window | `desktop/` |
 | iPhone app | Static PWA on GitHub Pages | `web/` |
-| Automation | GitHub Actions: deploy web, build installer, deploy API, keep-alive, weekly backup | `.github/workflows/` |
+| Automation | GitHub Actions: deploy web, build installer, deploy API, keep-alive. (The weekly backup runs in a separate **private** repo.) | `.github/workflows/` |
 
 ## How it fits together
 
@@ -31,7 +31,7 @@ Real-time synced sticky notes and reminders: a Windows desktop widget, an iPhone
 |---|---|---|
 | GitHub → Settings → Secrets and variables → Actions → **Variables** | `SUPABASE_PROJECT_REF` | The project ref (the `xxxx` in `https://xxxx.supabase.co`) |
 | GitHub → … → **Secrets** | `SUPABASE_ACCESS_TOKEN` | Supabase personal access token (for deploying the function) |
-| GitHub → … → **Secrets** | `NOTES_API_KEY` | The API key (for keep-alive and backup) |
+| GitHub → … → **Secrets** | `NOTES_API_KEY` | The API key (for keep-alive) |
 | Supabase function secrets | `NOTES_API_KEY`, `OWNER_USER_ID` | The API key, and your user id |
 
 **Never** put `NOTES_API_KEY`, the service role key or any secret key in the repo or in a chat.
@@ -93,7 +93,7 @@ Set-Clipboard $k; Remove-Variable k, b
 Save the key in your password manager right away.
 
 ### 4. Deploy
-**Actions** tab → run **Deploy notes API**, **Deploy web app**, **Build Windows app**, **Keep Supabase awake**, **Back up notes**.
+**Actions** tab → run **Deploy notes API**, **Deploy web app**, **Build Windows app**, **Keep Supabase awake**.
 
 ### 5. Smoke test
 ```powershell
@@ -135,15 +135,12 @@ Both connect over MCP. Use the URL with the key in it, `https://<project-ref>.su
 ## Rotate the API key
 Do this if the key may have leaked (for example, if the `/mcp/<key>` URL was shared).
 1. Copy a Supabase access token to the clipboard and run `pwsh -NoProfile -File scripts/setup-secrets.ps1 -RotateKeyOnly` (or run the key block in step 3 again). It replaces the key in Supabase and GitHub, and the old key stops working immediately.
-2. Put the new `/mcp/<key>` URL into every connector that uses it (Claude, Gemini, ChatGPT), and the new key into Gemini CLI `settings.json`.
+2. Put the new `/mcp/<key>` URL into every connector that uses it (Claude, Gemini, ChatGPT), the new key into Gemini CLI `settings.json`, and the `NOTES_API_KEY` secret of the private backup repo.
 
-## Restore from a backup
-**Actions → Back up notes** (runs weekly) → open a run → download the artifact. It holds three JSON files:
-- `driftnote-backup-<date>.json`: all notes, including the Trash (`notes: [...]`).
-- `driftnote-tasks-<date>.json`: all tasks, including done and deleted ones (`tasks: [...]`).
-- `driftnote-projects-<date>.json`: all projects, including archived and deleted ones (`projects: [...]`).
+## Backups and restore
+Backups do **not** run in this repo: it is public, and a backup holds your real notes. A separate **private** repo makes a weekly copy of all notes, tasks and projects (Trash and archive included) and has its own **Restore from a backup** workflow; see its README. It needs its own `NOTES_API_KEY` secret: when you rotate the key, update it there too.
 
-To bring something back, `POST` it to `/projects` first, then `/notes` and `/tasks` with the new `project_id` (the smoke-test script shows how to call the API from PowerShell). Anything that is only in a Trash can just be restored in the apps. The artifact holds your real notes: keep the download private.
+Never add a backup or export of notes to this repo or its Actions (workflow artifacts and logs of a public repo can be seen by anyone). Anything that is only in a Trash can be restored in the apps.
 
 ## Development
 ```powershell
